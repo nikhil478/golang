@@ -1,10 +1,5 @@
 package main
 
-import (
-	"fmt"
-	"sync"
-)
-
 func main() {
 
 	// wg := sync.WaitGroup{}
@@ -34,28 +29,48 @@ func main() {
 	// // 	oddCh := make(chan int, 1)
 	// // evenCh := make(chan int, 1)
 
-	// 
+	//
 
-	wg := sync.WaitGroup{}
+	// wg := sync.WaitGroup{}
 
-	firstCh := make(chan struct{})
-	secondCh := make(chan struct{})
-	thirdCh := make(chan struct{})
+	// firstCh := make(chan struct{})
+	// secondCh := make(chan struct{})
+	// thirdCh := make(chan struct{})
 
-	wg.Go(func() {
-		printFirstIndex(secondCh, firstCh)
-	})
+	// wg.Go(func() {
+	// 	printFirstIndex(secondCh, firstCh)
+	// })
 
-	wg.Go(func() {
-		printSecIndex(thirdCh, secondCh)
-	})
+	// wg.Go(func() {
+	// 	printSecIndex(thirdCh, secondCh)
+	// })
 
-	wg.Go(func() {
-		printThirdIndex(firstCh, thirdCh)
-	})
+	// wg.Go(func() {
+	// 	printThirdIndex(firstCh, thirdCh)
+	// })
 
-	firstCh <- struct{}{}
-	wg.Wait()
+	// firstCh <- struct{}{}
+	// wg.Wait()
+
+	// generalized version
+	// wg := sync.WaitGroup{}
+
+	// channels := make([]chan struct{}, 3, 3)
+
+	// for idx := range channels {
+	// 	channels[idx] = make(chan struct{})
+	// }
+
+	// for curr := 0; curr < 3; curr++ {
+	// 	next := (curr + 1) % 3
+	// 	wg.Go(func() {
+	// 		writeNumbers(curr+1, channels[next], channels[curr])
+	// 	})
+	// }
+
+	// channels[0] <- struct{}{}
+
+	// wg.Wait()
 
 }
 
@@ -81,32 +96,42 @@ func main() {
 
 // }
 
-func printFirstIndex(ch2 chan <- struct{}, ch1 <- chan struct{}) {
-	for i := 1; i <= 1000; i += 3 {
-		<-ch1
-		fmt.Printf("Value of i : %d \n", i)
-		if i < 1000 {
-			ch2 <- struct{}{}
-		}
-	}
-}
+// func printFirstIndex(ch2 chan <- struct{}, ch1 <- chan struct{}) {
+// 	for i := 1; i <= 1000; i += 3 {
+// 		<-ch1
+// 		fmt.Printf("Value of i : %d \n", i)
+// 		if i < 1000 {
+// 			ch2 <- struct{}{}
+// 		}
+// 	}
+// }
 
-func printSecIndex(ch3 chan <- struct{}, ch2 <- chan struct{}) {
-	for i := 2; i <= 1000; i += 3 {
-		<- ch2
-		fmt.Printf("Value of i : %d \n", i)
-		if i < 1000 {
-			ch3 <- struct{}{}
-		}
-	}
-}
+// func printSecIndex(ch3 chan <- struct{}, ch2 <- chan struct{}) {
+// 	for i := 2; i <= 1000; i += 3 {
+// 		<- ch2
+// 		fmt.Printf("Value of i : %d \n", i)
+// 		if i < 1000 {
+// 			ch3 <- struct{}{}
+// 		}
+// 	}
+// }
 
-func printThirdIndex(ch1 chan <- struct{}, ch3<- chan struct{}) {
-	for i := 3; i <= 1000; i += 3 {
-		<- ch3
-		fmt.Printf("Value of i : %d \n", i)
-		if i < 1000 {
-			ch1 <- struct{}{}
-		}
-	}
-}
+// func printThirdIndex(ch1 chan <- struct{}, ch3<- chan struct{}) {
+// 	for i := 3; i <= 1000; i += 3 {
+// 		<- ch3
+// 		fmt.Printf("Value of i : %d \n", i)
+// 		if i < 1000 {
+// 			ch1 <- struct{}{}
+// 		}
+// 	}
+// }
+
+// func writeNumbers(idx int, send chan<- struct{}, receive <-chan struct{}) {
+// 	for i := idx; i <= 1000; i += 3 {
+// 		<-receive
+// 		fmt.Printf("Value of i : %d \n", i)
+// 		if i < 1000 {
+// 			send <- struct{}{}
+// 		}
+// 	}
+// }
