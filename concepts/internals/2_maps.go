@@ -44,6 +44,15 @@ import "fmt"
 
 	Additional notes: struct and interface allowed as keys, but value inside struct should be comparable 
 	or in case of interface those contract types allowed where value is comparable
+
+	From GO 1.24 onwards it uses swiss table implementation instead of overflow pointer implementation 
+
+	find more details in :
+		-  https://go.dev/blog/swisstable
+		-  https://github.com/golang/go/blob/master/src/internal/runtime/maps/map.go
+
+	while the behavior at application level remain unchanged only runtime implementation has been changed
+
 */
 
 
