@@ -55,6 +55,8 @@ import "fmt"
 		After delete:  20.45 MB (map still holds backing memory)
 		After reuse:   20.45 MB (reuses existing slots/capacity)
 		After m = nil: 0.43 MB (reclaimed after GC)
+
+	Q1 : so it claim only if the key is same which was deleted or will it be independent of that ??
 */
 
 func MapCreation() {
