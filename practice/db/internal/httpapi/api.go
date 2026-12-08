@@ -1,0 +1,224 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+)
+
+type API struct {
+	db       *pgxpool.Pool
+	requests *prometheus.CounterVec
+	duration *prometheus.HistogramVec
+	logger   *slog.Logger
+}
+type Task struct {
+	ID          int64     `json:"id"`
+	Title       string    `json:"title"`
+	Description string    `json:"description"`
+	Status      string    `json:"status"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+type taskInput struct {
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	Status      string `json:"status"`
+}
+
+func New(db *pgxpool.Pool, reg *prometheus.Registry, logger *slog.Logger) http.Handler {
+	a := &API{db: db, logger: logger, requests: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "http_requests_total", Help: "Total HTTP requests"}, []string{"method", "route", "status"}), duration: prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "http_request_duration_seconds", Help: "HTTP request duration in seconds", Buckets: prometheus.DefBuckets}, []string{"method", "route"})}
+	reg.MustRegister(a.requests, a.duration)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health", a.health)
+	mux.HandleFunc("GET /ready", a.ready)
+	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
+	mux.HandleFunc("POST /api/v1/tasks", a.createTask)
+	mux.HandleFunc("GET /api/v1/tasks", a.listTasks)
+	mux.HandleFunc("GET /api/v1/tasks/{id}", a.getTask)
+	mux.HandleFunc("PUT /api/v1/tasks/{id}", a.updateTask)
+	mux.HandleFunc("DELETE /api/v1/tasks/{id}", a.deleteTask)
+	return a.instrument(mux)
+}
+func (a *API) instrument(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rw := &statusWriter{ResponseWriter: w, status: 200}
+		next.ServeHTTP(rw, r)
+		route := r.Pattern
+		if route == "" {
+			route = "unmatched"
+		}
+		a.requests.WithLabelValues(r.Method, route, strconv.Itoa(rw.status)).Inc()
+		a.duration.WithLabelValues(r.Method, route).Observe(time.Since(start).Seconds())
+	})
+}
+
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(code int) { w.status = code; w.ResponseWriter.WriteHeader(code) }
+func (a *API) health(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, 200, map[string]string{"status": "ok"})
+}
+func (a *API) ready(w http.ResponseWriter, r *http.Request) {
+	if err := a.db.Ping(r.Context()); err != nil {
+		writeError(w, 503, "database unavailable")
+		return
+	}
+	writeJSON(w, 200, map[string]string{"status": "ready", "database": "ok"})
+}
+func (a *API) createTask(w http.ResponseWriter, r *http.Request) {
+	var in taskInput
+	if err := decode(w, r, &in); err != nil {
+		writeError(w, 400, "invalid JSON body")
+		return
+	}
+	in.Title = strings.TrimSpace(in.Title)
+	if in.Title == "" {
+		writeError(w, 400, "title is required")
+		return
+	}
+	status := in.Status
+	if status == "" {
+		status = "pending"
+	}
+	if !validStatus(status) {
+		writeError(w, 400, "status must be pending, in_progress, or done")
+		return
+	}
+	var t Task
+	err := a.db.QueryRow(r.Context(), `INSERT INTO tasks(title,description,status) VALUES($1,$2,$3) RETURNING id,title,description,status,created_at,updated_at`, in.Title, in.Description, status).Scan(&t.ID, &t.Title, &t.Description, &t.Status, &t.CreatedAt, &t.UpdatedAt)
+	if err != nil {
+		a.internalError(w, err)
+		return
+	}
+	writeJSON(w, 201, t)
+}
+func (a *API) listTasks(w http.ResponseWriter, r *http.Request) {
+	rows, err := a.db.Query(r.Context(), `SELECT id,title,description,status,created_at,updated_at FROM tasks ORDER BY id DESC LIMIT 200`)
+	if err != nil {
+		a.internalError(w, err)
+		return
+	}
+	defer rows.Close()
+	tasks := make([]Task, 0)
+	for rows.Next() {
+		var t Task
+		if err := rows.Scan(&t.ID, &t.Title, &t.Description, &t.Status, &t.CreatedAt, &t.UpdatedAt); err != nil {
+			a.internalError(w, err)
+			return
+		}
+		tasks = append(tasks, t)
+	}
+	if err := rows.Err(); err != nil {
+		a.internalError(w, err)
+		return
+	}
+	writeJSON(w, 200, tasks)
+}
+func (a *API) getTask(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseID(r)
+	if !ok {
+		writeError(w, 400, "invalid task id")
+		return
+	}
+	var t Task
+	err := a.db.QueryRow(r.Context(), `SELECT id,title,description,status,created_at,updated_at FROM tasks WHERE id=$1`, id).Scan(&t.ID, &t.Title, &t.Description, &t.Status, &t.CreatedAt, &t.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, 404, "task not found")
+		return
+	}
+	if err != nil {
+		a.internalError(w, err)
+		return
+	}
+	writeJSON(w, 200, t)
+}
+func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseID(r)
+	if !ok {
+		writeError(w, 400, "invalid task id")
+		return
+	}
+	var in taskInput
+	if err := decode(w, r, &in); err != nil {
+		writeError(w, 400, "invalid JSON body")
+		return
+	}
+	in.Title = strings.TrimSpace(in.Title)
+	if in.Title == "" || !validStatus(in.Status) {
+		writeError(w, 400, "title and valid status are required")
+		return
+	}
+	var t Task
+	err := a.db.QueryRow(r.Context(), `UPDATE tasks SET title=$1,description=$2,status=$3,updated_at=NOW() WHERE id=$4 RETURNING id,title,description,status,created_at,updated_at`, in.Title, in.Description, in.Status, id).Scan(&t.ID, &t.Title, &t.Description, &t.Status, &t.CreatedAt, &t.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, 404, "task not found")
+		return
+	}
+	if err != nil {
+		a.internalError(w, err)
+		return
+	}
+	writeJSON(w, 200, t)
+}
+func (a *API) deleteTask(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseID(r)
+	if !ok {
+		writeError(w, 400, "invalid task id")
+		return
+	}
+	tag, err := a.db.Exec(r.Context(), `DELETE FROM tasks WHERE id=$1`, id)
+	if err != nil {
+		a.internalError(w, err)
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		writeError(w, 404, "task not found")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+func parseID(r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	return id, err == nil && id > 0
+}
+func validStatus(s string) bool { return s == "pending" || s == "in_progress" || s == "done" }
+func decode(w http.ResponseWriter, r *http.Request, v any) error {
+	defer r.Body.Close()
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return errors.New("request body must contain one JSON value")
+	}
+	return nil
+}
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+func (a *API) internalError(w http.ResponseWriter, err error) {
+	a.logger.Error("request failed", "error", err)
+	writeError(w, 500, "internal server error")
+}
