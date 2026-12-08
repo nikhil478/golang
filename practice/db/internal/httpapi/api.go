@@ -17,10 +17,11 @@ import (
 )
 
 type API struct {
-	db       *pgxpool.Pool
-	requests *prometheus.CounterVec
-	duration *prometheus.HistogramVec
-	logger   *slog.Logger
+	db              *pgxpool.Pool
+	requests        *prometheus.CounterVec
+	duration        *prometheus.HistogramVec
+	dbQueryDuration *prometheus.HistogramVec
+	logger          *slog.Logger
 }
 type Task struct {
 	ID          int64     `json:"id"`
@@ -37,12 +38,30 @@ type taskInput struct {
 }
 
 func New(db *pgxpool.Pool, reg *prometheus.Registry, logger *slog.Logger) http.Handler {
-	a := &API{db: db, logger: logger, requests: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "http_requests_total", Help: "Total HTTP requests"}, []string{"method", "route", "status"}), duration: prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "http_request_duration_seconds", Help: "HTTP request duration in seconds", Buckets: prometheus.DefBuckets}, []string{"method", "route"})}
-	reg.MustRegister(a.requests, a.duration)
+	a := &API{
+		db:     db,
+		logger: logger,
+		requests: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "http_requests_total",
+			Help: "Total HTTP requests",
+		}, []string{"method", "route", "status"}),
+		duration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name:    "http_request_duration_seconds",
+			Help:    "HTTP request duration in seconds",
+			Buckets: prometheus.DefBuckets,
+		}, []string{"method", "route"}),
+		dbQueryDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name:    "db_query_duration_seconds",
+			Help:    "Database query duration in seconds",
+			Buckets: prometheus.DefBuckets,
+		}, []string{"operation"}),
+	}
+	reg.MustRegister(a.requests, a.duration, a.dbQueryDuration)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", a.health)
 	mux.HandleFunc("GET /ready", a.ready)
 	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
+	mux.HandleFunc("GET /api/v1/simulate/slow-query", a.simulateSlowQuery)
 	mux.HandleFunc("POST /api/v1/tasks", a.createTask)
 	mux.HandleFunc("GET /api/v1/tasks", a.listTasks)
 	mux.HandleFunc("GET /api/v1/tasks/{id}", a.getTask)
@@ -79,6 +98,20 @@ func (a *API) ready(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]string{"status": "ready", "database": "ok"})
+}
+func (a *API) simulateSlowQuery(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	var checksum int64
+	err := a.db.QueryRow(r.Context(), `
+		SELECT SUM(LENGTH(md5(n::text)))
+		FROM generate_series(1, 1000000) AS series(n)
+	`).Scan(&checksum)
+	a.dbQueryDuration.WithLabelValues("slow_query_simulation").Observe(time.Since(start).Seconds())
+	if err != nil {
+		a.internalError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "completed"})
 }
 func (a *API) createTask(w http.ResponseWriter, r *http.Request) {
 	var in taskInput

@@ -1,12 +1,13 @@
 # Go Backend Observability Lab
 
-A small REST API built with Go and PostgreSQL, instrumented with Prometheus and visualized in Grafana. Everything runs with Docker Compose.
+A small REST API built with Go and PostgreSQL, instrumented with Prometheus and visualized in Grafana. Nginx fronts two API instances. Everything runs with Docker Compose.
 
 ## Stack
 - Go 1.23, `net/http`, pgx v5
 - PostgreSQL 16
 - Prometheus 2.55
 - Grafana 11.4
+- Nginx and postgres_exporter
 - Docker Compose
 
 ## Run
@@ -16,7 +17,7 @@ docker compose up --build
 ```
 
 Open:
-- API: http://localhost:8080
+- API through Nginx: http://localhost:8080
 - Prometheus: http://localhost:9090
 - Grafana: http://localhost:3000 (admin / admin)
 
@@ -27,6 +28,7 @@ The database schema is initialized on the first PostgreSQL volume creation. If y
 ```bash
 curl -i http://localhost:8080/health
 curl -i http://localhost:8080/ready
+curl -i http://localhost:8080/api/v1/simulate/slow-query
 
 curl -i -X POST http://localhost:8080/api/v1/tasks \
   -H 'Content-Type: application/json' \
@@ -45,6 +47,8 @@ curl -s http://localhost:8080/metrics
 - `http_requests_total{method,route,status}` — request counter
 - `http_request_duration_seconds{method,route}` — request latency histogram
 - `db_pool_total_connections`, `db_pool_idle_connections`, `db_pool_acquired_connections`, `db_pool_max_connections` — pgx pool state
+- `db_query_duration_seconds{operation}` — database query duration for the slow-query simulation
+- PostgreSQL server metrics, including `pg_stat_statements`, from postgres_exporter
 - Go runtime and process collectors — goroutines, GC, heap, CPU and memory process metrics
 
 ## Useful PromQL
@@ -59,6 +63,9 @@ sum(rate(http_requests_total{status=~"5.."}[5m])) / clamp_min(sum(rate(http_requ
 # p95 latency
 histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket[5m])))
 
+# p95 simulated database-call latency by API instance
+histogram_quantile(0.95, sum by (instance, operation, le) (rate(db_query_duration_seconds_bucket[5m])))
+
 # PostgreSQL pool saturation
  db_pool_acquired_connections / db_pool_max_connections
 
@@ -72,6 +79,6 @@ This is a learning baseline, not a production deployment template. Before exposi
 ## Suggested failure experiments
 1. Stop PostgreSQL and observe `/ready` fail while `/health` stays up.
 2. Generate concurrent API traffic and watch request rate and p95 latency.
-3. Temporarily lower `MaxConns` and simulate slow database queries to observe pool pressure.
+3. Use the local slow-query exercise to observe API latency, PostgreSQL query statistics and pool pressure. Follow [docs/slow-queries.md](./docs/slow-queries.md) for the investigation.
 4. Trigger invalid requests and compare 4xx and 5xx rates.
 5. Restart the API and inspect Prometheus scrape health and Grafana gaps.
