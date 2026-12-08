@@ -1,0 +1,77 @@
+# Go Backend Observability Lab
+
+A small REST API built with Go and PostgreSQL, instrumented with Prometheus and visualized in Grafana. Everything runs with Docker Compose.
+
+## Stack
+- Go 1.23, `net/http`, pgx v5
+- PostgreSQL 16
+- Prometheus 2.55
+- Grafana 11.4
+- Docker Compose
+
+## Run
+
+```bash
+docker compose up --build
+```
+
+Open:
+- API: http://localhost:8080
+- Prometheus: http://localhost:9090
+- Grafana: http://localhost:3000 (admin / admin)
+
+The database schema is initialized on the first PostgreSQL volume creation. If you change the init SQL and want a clean local database, run `docker compose down -v` (this deletes local database data), then start again.
+
+## API examples
+
+```bash
+curl -i http://localhost:8080/health
+curl -i http://localhost:8080/ready
+
+curl -i -X POST http://localhost:8080/api/v1/tasks \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"Learn Prometheus","description":"Instrument a Go API","status":"pending"}'
+
+curl -s http://localhost:8080/api/v1/tasks
+curl -s http://localhost:8080/api/v1/tasks/1
+curl -i -X PUT http://localhost:8080/api/v1/tasks/1 \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"Learn Prometheus deeply","description":"Build dashboards","status":"in_progress"}'
+curl -i -X DELETE http://localhost:8080/api/v1/tasks/1
+curl -s http://localhost:8080/metrics
+```
+
+## Metrics
+- `http_requests_total{method,route,status}` — request counter
+- `http_request_duration_seconds{method,route}` — request latency histogram
+- `db_pool_total_connections`, `db_pool_idle_connections`, `db_pool_acquired_connections`, `db_pool_max_connections` — pgx pool state
+- Go runtime and process collectors — goroutines, GC, heap, CPU and memory process metrics
+
+## Useful PromQL
+
+```promql
+# Request rate
+sum(rate(http_requests_total[1m]))
+
+# Error ratio
+sum(rate(http_requests_total{status=~"5.."}[5m])) / clamp_min(sum(rate(http_requests_total[5m])), 1)
+
+# p95 latency
+histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket[5m])))
+
+# PostgreSQL pool saturation
+ db_pool_acquired_connections / db_pool_max_connections
+
+# Goroutines
+ go_goroutines
+```
+
+## Important production notes
+This is a learning baseline, not a production deployment template. Before exposing it publicly: move credentials to secrets, change Grafana's default password, add authentication/authorization and TLS, configure backups and migration tooling, define resource limits, add alert rules, and review metric label cardinality. Avoid putting user IDs, task IDs, raw URLs, or other unbounded values in metric labels.
+
+## Suggested failure experiments
+1. Stop PostgreSQL and observe `/ready` fail while `/health` stays up.
+2. Generate concurrent API traffic and watch request rate and p95 latency.
+3. Temporarily lower `MaxConns` and simulate slow database queries to observe pool pressure.
+4. Trigger invalid requests and compare 4xx and 5xx rates.
+5. Restart the API and inspect Prometheus scrape health and Grafana gaps.
