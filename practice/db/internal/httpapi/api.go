@@ -43,6 +43,13 @@ type incidentEvent struct {
 	Message     string    `json:"message"`
 	OccurredAt  time.Time `json:"occurred_at"`
 }
+type indexLabEvent struct {
+	ID        int64     `json:"id"`
+	TenantID  int       `json:"tenant_id"`
+	Status    string    `json:"status"`
+	Details   string    `json:"details"`
+	CreatedAt time.Time `json:"created_at"`
+}
 
 func New(db *pgxpool.Pool, reg *prometheus.Registry, logger *slog.Logger) http.Handler {
 	a := &API{
@@ -70,6 +77,7 @@ func New(db *pgxpool.Pool, reg *prometheus.Registry, logger *slog.Logger) http.H
 	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
 	mux.HandleFunc("GET /api/v1/simulate/slow-query", a.simulateSlowQuery)
 	mux.HandleFunc("GET /api/v1/simulate/missing-index", a.simulateMissingIndex)
+	mux.HandleFunc("GET /api/v1/simulate/incorrect-index", a.simulateIncorrectIndex)
 	mux.HandleFunc("POST /api/v1/tasks", a.createTask)
 	mux.HandleFunc("GET /api/v1/tasks", a.listTasks)
 	mux.HandleFunc("GET /api/v1/tasks/{id}", a.getTask)
@@ -163,6 +171,51 @@ func (a *API) simulateMissingIndex(w http.ResponseWriter, r *http.Request) {
 		"rows", len(events),
 		"service_name", serviceName,
 		"severity", severity,
+	)
+	writeJSON(w, http.StatusOK, events)
+}
+func (a *API) simulateIncorrectIndex(w http.ResponseWriter, r *http.Request) {
+	const tenantID = 7
+	const status = "open"
+	start := time.Now()
+	rows, err := a.db.Query(r.Context(), `
+		SELECT id, tenant_id, status, details, created_at
+		FROM index_lab_events
+		WHERE status = $1 AND tenant_id = $2
+		ORDER BY created_at DESC
+		LIMIT 50
+	`, status, tenantID)
+	if err != nil {
+		a.dbQueryDuration.WithLabelValues("incorrect_index_simulation").Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+	defer rows.Close()
+
+	events := make([]indexLabEvent, 0, 50)
+	for rows.Next() {
+		var event indexLabEvent
+		if err := rows.Scan(&event.ID, &event.TenantID, &event.Status, &event.Details, &event.CreatedAt); err != nil {
+			a.dbQueryDuration.WithLabelValues("incorrect_index_simulation").Observe(time.Since(start).Seconds())
+			a.internalError(w, err)
+			return
+		}
+		events = append(events, event)
+	}
+	if err := rows.Err(); err != nil {
+		a.dbQueryDuration.WithLabelValues("incorrect_index_simulation").Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+
+	duration := time.Since(start)
+	a.dbQueryDuration.WithLabelValues("incorrect_index_simulation").Observe(duration.Seconds())
+	a.logger.Info("database query completed",
+		"operation", "incorrect_index_simulation",
+		"duration_ms", float64(duration)/float64(time.Millisecond),
+		"rows", len(events),
+		"tenant_id", tenantID,
+		"status", status,
 	)
 	writeJSON(w, http.StatusOK, events)
 }
