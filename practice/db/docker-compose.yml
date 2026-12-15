@@ -21,6 +21,8 @@ services:
       - postgres_data:/var/lib/postgresql/data
       - ./migrations/001_create_tasks.sql:/docker-entrypoint-initdb.d/001_create_tasks.sql:ro
       - ./migrations/002_enable_pg_stat_statements.sql:/docker-entrypoint-initdb.d/002_enable_pg_stat_statements.sql:ro
+      - ./migrations/003_create_incident_events.sql:/docker-entrypoint-initdb.d/003_create_incident_events.sql:ro
+      - ./migrations/004_repair_incident_event_seed.sql:/docker-entrypoint-initdb.d/004_repair_incident_event_seed.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U app -d tasks"]
       interval: 5s

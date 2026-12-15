@@ -36,6 +36,13 @@ type taskInput struct {
 	Description string `json:"description"`
 	Status      string `json:"status"`
 }
+type incidentEvent struct {
+	ID          int64     `json:"id"`
+	ServiceName string    `json:"service_name"`
+	Severity    string    `json:"severity"`
+	Message     string    `json:"message"`
+	OccurredAt  time.Time `json:"occurred_at"`
+}
 
 func New(db *pgxpool.Pool, reg *prometheus.Registry, logger *slog.Logger) http.Handler {
 	a := &API{
@@ -62,6 +69,7 @@ func New(db *pgxpool.Pool, reg *prometheus.Registry, logger *slog.Logger) http.H
 	mux.HandleFunc("GET /ready", a.ready)
 	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
 	mux.HandleFunc("GET /api/v1/simulate/slow-query", a.simulateSlowQuery)
+	mux.HandleFunc("GET /api/v1/simulate/missing-index", a.simulateMissingIndex)
 	mux.HandleFunc("POST /api/v1/tasks", a.createTask)
 	mux.HandleFunc("GET /api/v1/tasks", a.listTasks)
 	mux.HandleFunc("GET /api/v1/tasks/{id}", a.getTask)
@@ -112,6 +120,51 @@ func (a *API) simulateSlowQuery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "completed"})
+}
+func (a *API) simulateMissingIndex(w http.ResponseWriter, r *http.Request) {
+	const serviceName = "service-7"
+	const severity = "critical"
+	start := time.Now()
+	rows, err := a.db.Query(r.Context(), `
+		SELECT id, service_name, severity, message, occurred_at
+		FROM incident_events
+		WHERE service_name = $1 AND severity = $2
+		ORDER BY occurred_at DESC
+		LIMIT 50
+	`, serviceName, severity)
+	if err != nil {
+		a.dbQueryDuration.WithLabelValues("missing_index_simulation").Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+	defer rows.Close()
+
+	events := make([]incidentEvent, 0, 50)
+	for rows.Next() {
+		var event incidentEvent
+		if err := rows.Scan(&event.ID, &event.ServiceName, &event.Severity, &event.Message, &event.OccurredAt); err != nil {
+			a.dbQueryDuration.WithLabelValues("missing_index_simulation").Observe(time.Since(start).Seconds())
+			a.internalError(w, err)
+			return
+		}
+		events = append(events, event)
+	}
+	if err := rows.Err(); err != nil {
+		a.dbQueryDuration.WithLabelValues("missing_index_simulation").Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+
+	duration := time.Since(start)
+	a.dbQueryDuration.WithLabelValues("missing_index_simulation").Observe(duration.Seconds())
+	a.logger.Info("database query completed",
+		"operation", "missing_index_simulation",
+		"duration_ms", float64(duration)/float64(time.Millisecond),
+		"rows", len(events),
+		"service_name", serviceName,
+		"severity", severity,
+	)
+	writeJSON(w, http.StatusOK, events)
 }
 func (a *API) createTask(w http.ResponseWriter, r *http.Request) {
 	var in taskInput
