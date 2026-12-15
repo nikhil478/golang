@@ -78,6 +78,7 @@ func New(db *pgxpool.Pool, reg *prometheus.Registry, logger *slog.Logger) http.H
 	mux.HandleFunc("GET /api/v1/simulate/slow-query", a.simulateSlowQuery)
 	mux.HandleFunc("GET /api/v1/simulate/missing-index", a.simulateMissingIndex)
 	mux.HandleFunc("GET /api/v1/simulate/incorrect-index", a.simulateIncorrectIndex)
+	mux.HandleFunc("GET /api/v1/simulate/index-bloat", a.simulateIndexBloat)
 	mux.HandleFunc("POST /api/v1/tasks", a.createTask)
 	mux.HandleFunc("GET /api/v1/tasks", a.listTasks)
 	mux.HandleFunc("GET /api/v1/tasks/{id}", a.getTask)
@@ -218,6 +219,47 @@ func (a *API) simulateIncorrectIndex(w http.ResponseWriter, r *http.Request) {
 		"status", status,
 	)
 	writeJSON(w, http.StatusOK, events)
+}
+func (a *API) simulateIndexBloat(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	rows, err := a.db.Query(r.Context(), `
+		SELECT indexed_key
+		FROM index_bloat_lab_events
+		WHERE indexed_key >= 100000
+		ORDER BY indexed_key
+		LIMIT 50
+	`)
+	if err != nil {
+		a.dbQueryDuration.WithLabelValues("index_bloat_simulation").Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+	defer rows.Close()
+
+	keys := make([]int64, 0, 50)
+	for rows.Next() {
+		var key int64
+		if err := rows.Scan(&key); err != nil {
+			a.dbQueryDuration.WithLabelValues("index_bloat_simulation").Observe(time.Since(start).Seconds())
+			a.internalError(w, err)
+			return
+		}
+		keys = append(keys, key)
+	}
+	if err := rows.Err(); err != nil {
+		a.dbQueryDuration.WithLabelValues("index_bloat_simulation").Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+
+	duration := time.Since(start)
+	a.dbQueryDuration.WithLabelValues("index_bloat_simulation").Observe(duration.Seconds())
+	a.logger.Info("database query completed",
+		"operation", "index_bloat_simulation",
+		"duration_ms", float64(duration)/float64(time.Millisecond),
+		"rows", len(keys),
+	)
+	writeJSON(w, http.StatusOK, keys)
 }
 func (a *API) createTask(w http.ResponseWriter, r *http.Request) {
 	var in taskInput

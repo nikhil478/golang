@@ -31,6 +31,7 @@ curl -i http://localhost:8080/ready
 curl -i http://localhost:8080/api/v1/simulate/slow-query
 curl -i http://localhost:8080/api/v1/simulate/missing-index
 curl -i http://localhost:8080/api/v1/simulate/incorrect-index
+curl -i http://localhost:8080/api/v1/simulate/index-bloat
 
 curl -i -X POST http://localhost:8080/api/v1/tasks \
   -H 'Content-Type: application/json' \
@@ -84,5 +85,6 @@ This is a learning baseline, not a production deployment template. Before exposi
 3. Use the local slow-query exercise to observe API latency, PostgreSQL query statistics and pool pressure. Follow [docs/slow-queries.md](./docs/slow-queries.md) for the investigation.
 4. Use the missing-index exercise to investigate a selective query doing a sequential scan. Follow [docs/missing-indexes.md](./docs/missing-indexes.md) for the production-incident simulation.
 5. Use the incorrect-index exercise to investigate an available but poorly ordered index. Follow [docs/incorrect-indexes.md](./docs/incorrect-indexes.md) and compare the endpoint and database latency panels in Grafana.
-6. Trigger invalid requests and compare 4xx and 5xx rates.
-7. Restart the API and inspect Prometheus scrape health and Grafana gaps.
+6. Use the index-bloat exercise to create sparse pages in a dedicated B-tree index, compare its size and query buffers, then rebuild it with `REINDEX`. Follow [docs/index-bloat.md](./docs/index-bloat.md).
+7. Trigger invalid requests and compare 4xx and 5xx rates.
+8. Restart the API and inspect Prometheus scrape health and Grafana gaps.
