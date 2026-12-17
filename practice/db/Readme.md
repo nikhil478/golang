@@ -34,6 +34,8 @@ curl -i http://localhost:8080/api/v1/simulate/incorrect-index
 curl -i http://localhost:8080/api/v1/simulate/index-bloat
 curl -i http://localhost:8080/api/v1/simulate/n-plus-one
 curl -i http://localhost:8080/api/v1/simulate/n-plus-one-fixed
+curl -i http://localhost:8080/api/v1/simulate/expensive-join
+curl -i http://localhost:8080/api/v1/simulate/expensive-join-fixed
 
 curl -i -X POST http://localhost:8080/api/v1/tasks \
   -H 'Content-Type: application/json' \
@@ -53,7 +55,7 @@ curl -s http://localhost:8080/metrics
 - `http_request_duration_seconds{method,route}` — request latency histogram
 - `db_pool_total_connections`, `db_pool_idle_connections`, `db_pool_acquired_connections`, `db_pool_max_connections` — pgx pool state
 - `db_query_duration_seconds{operation}` — database query duration for the slow-query and index simulations
-- `db_queries_total{operation}` — database query count for the N+1 simulations
+- `db_queries_total{operation}` — database query count for simulated database operations
 - PostgreSQL server metrics, including `pg_stat_statements`, from postgres_exporter
 - Go runtime and process collectors — goroutines, GC, heap, CPU and memory process metrics
 
@@ -90,5 +92,6 @@ This is a learning baseline, not a production deployment template. Before exposi
 5. Use the incorrect-index exercise to investigate an available but poorly ordered index. Follow [docs/incorrect-indexes.md](./docs/incorrect-indexes.md) and compare the endpoint and database latency panels in Grafana.
 6. Use the index-bloat exercise to create sparse pages in a dedicated B-tree index, compare its size and query buffers, then rebuild it with `REINDEX`. Follow [docs/index-bloat.md](./docs/index-bloat.md).
 7. Use the N+1 exercise to compare 51 database round trips with one join query. Follow [docs/n-plus-one.md](./docs/n-plus-one.md).
-8. Trigger invalid requests and compare 4xx and 5xx rates.
-9. Restart the API and inspect Prometheus scrape health and Grafana gaps.
+8. Use the expensive-JOIN exercise to examine broad materialization and filter placement across joined tables. Follow [docs/expensive-joins.md](./docs/expensive-joins.md).
+9. Trigger invalid requests and compare 4xx and 5xx rates.
+10. Restart the API and inspect Prometheus scrape health and Grafana gaps.

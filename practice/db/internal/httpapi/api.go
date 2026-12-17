@@ -61,6 +61,11 @@ type nPlusOneBook struct {
 	Title       string    `json:"title"`
 	PublishedAt time.Time `json:"published_at"`
 }
+type salesProduct struct {
+	ProductID    int64  `json:"product_id"`
+	ProductName  string `json:"product_name"`
+	RevenueCents int64  `json:"revenue_cents"`
+}
 
 func New(db *pgxpool.Pool, reg *prometheus.Registry, logger *slog.Logger) http.Handler {
 	a := &API{
@@ -96,6 +101,8 @@ func New(db *pgxpool.Pool, reg *prometheus.Registry, logger *slog.Logger) http.H
 	mux.HandleFunc("GET /api/v1/simulate/index-bloat", a.simulateIndexBloat)
 	mux.HandleFunc("GET /api/v1/simulate/n-plus-one", a.simulateNPlusOne)
 	mux.HandleFunc("GET /api/v1/simulate/n-plus-one-fixed", a.simulateNPlusOneFixed)
+	mux.HandleFunc("GET /api/v1/simulate/expensive-join", a.simulateExpensiveJoin)
+	mux.HandleFunc("GET /api/v1/simulate/expensive-join-fixed", a.simulateExpensiveJoinFixed)
 	mux.HandleFunc("POST /api/v1/tasks", a.createTask)
 	mux.HandleFunc("GET /api/v1/tasks", a.listTasks)
 	mux.HandleFunc("GET /api/v1/tasks/{id}", a.getTask)
@@ -376,6 +383,81 @@ func (a *API) simulateNPlusOneFixed(w http.ResponseWriter, r *http.Request) {
 		"authors", len(authors),
 	)
 	writeJSON(w, http.StatusOK, authors)
+}
+func (a *API) simulateExpensiveJoin(w http.ResponseWriter, r *http.Request) {
+	a.simulateSalesJoin(w, r, true)
+}
+func (a *API) simulateExpensiveJoinFixed(w http.ResponseWriter, r *http.Request) {
+	a.simulateSalesJoin(w, r, false)
+}
+func (a *API) simulateSalesJoin(w http.ResponseWriter, r *http.Request, materializeAll bool) {
+	operation := "expensive_join_fixed_simulation"
+	query := `
+		SELECT p.id, p.name, SUM(oi.quantity * p.price_cents) AS revenue_cents
+		FROM sales_customers AS c
+		JOIN sales_orders AS o ON o.customer_id = c.id
+		JOIN sales_order_items AS oi ON oi.order_id = o.id
+		JOIN sales_products AS p ON p.id = oi.product_id
+		WHERE c.region = 'west' AND o.status = 'completed'
+		GROUP BY p.id, p.name
+		ORDER BY revenue_cents DESC, p.id
+		LIMIT 20
+	`
+	if materializeAll {
+		operation = "expensive_join_simulation"
+		query = `
+			WITH joined_sales AS MATERIALIZED (
+				SELECT c.region, o.status, p.id AS product_id, p.name AS product_name,
+					oi.quantity * p.price_cents AS line_revenue_cents
+				FROM sales_customers AS c
+				JOIN sales_orders AS o ON o.customer_id = c.id
+				JOIN sales_order_items AS oi ON oi.order_id = o.id
+				JOIN sales_products AS p ON p.id = oi.product_id
+			)
+			SELECT product_id, product_name, SUM(line_revenue_cents) AS revenue_cents
+			FROM joined_sales
+			WHERE region = 'west' AND status = 'completed'
+			GROUP BY product_id, product_name
+			ORDER BY revenue_cents DESC, product_id
+			LIMIT 20
+		`
+	}
+
+	start := time.Now()
+	rows, err := a.db.Query(r.Context(), query)
+	a.dbQueries.WithLabelValues(operation).Inc()
+	if err != nil {
+		a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+	defer rows.Close()
+
+	results := make([]salesProduct, 0, 20)
+	for rows.Next() {
+		var result salesProduct
+		if err := rows.Scan(&result.ProductID, &result.ProductName, &result.RevenueCents); err != nil {
+			a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+			a.internalError(w, err)
+			return
+		}
+		results = append(results, result)
+	}
+	if err := rows.Err(); err != nil {
+		a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+
+	duration := time.Since(start)
+	a.dbQueryDuration.WithLabelValues(operation).Observe(duration.Seconds())
+	a.logger.Info("database query completed",
+		"operation", operation,
+		"duration_ms", float64(duration)/float64(time.Millisecond),
+		"query_count", 1,
+		"rows", len(results),
+	)
+	writeJSON(w, http.StatusOK, results)
 }
 func (a *API) simulateIndexBloat(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
