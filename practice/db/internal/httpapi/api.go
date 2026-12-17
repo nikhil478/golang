@@ -21,6 +21,7 @@ type API struct {
 	requests        *prometheus.CounterVec
 	duration        *prometheus.HistogramVec
 	dbQueryDuration *prometheus.HistogramVec
+	dbQueries       *prometheus.CounterVec
 	logger          *slog.Logger
 }
 type Task struct {
@@ -50,6 +51,16 @@ type indexLabEvent struct {
 	Details   string    `json:"details"`
 	CreatedAt time.Time `json:"created_at"`
 }
+type nPlusOneAuthor struct {
+	ID    int64          `json:"id"`
+	Name  string         `json:"name"`
+	Books []nPlusOneBook `json:"books"`
+}
+type nPlusOneBook struct {
+	ID          int64     `json:"id"`
+	Title       string    `json:"title"`
+	PublishedAt time.Time `json:"published_at"`
+}
 
 func New(db *pgxpool.Pool, reg *prometheus.Registry, logger *slog.Logger) http.Handler {
 	a := &API{
@@ -69,8 +80,12 @@ func New(db *pgxpool.Pool, reg *prometheus.Registry, logger *slog.Logger) http.H
 			Help:    "Database query duration in seconds",
 			Buckets: prometheus.DefBuckets,
 		}, []string{"operation"}),
+		dbQueries: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "db_queries_total",
+			Help: "Total database queries executed by simulated operations",
+		}, []string{"operation"}),
 	}
-	reg.MustRegister(a.requests, a.duration, a.dbQueryDuration)
+	reg.MustRegister(a.requests, a.duration, a.dbQueryDuration, a.dbQueries)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", a.health)
 	mux.HandleFunc("GET /ready", a.ready)
@@ -79,6 +94,8 @@ func New(db *pgxpool.Pool, reg *prometheus.Registry, logger *slog.Logger) http.H
 	mux.HandleFunc("GET /api/v1/simulate/missing-index", a.simulateMissingIndex)
 	mux.HandleFunc("GET /api/v1/simulate/incorrect-index", a.simulateIncorrectIndex)
 	mux.HandleFunc("GET /api/v1/simulate/index-bloat", a.simulateIndexBloat)
+	mux.HandleFunc("GET /api/v1/simulate/n-plus-one", a.simulateNPlusOne)
+	mux.HandleFunc("GET /api/v1/simulate/n-plus-one-fixed", a.simulateNPlusOneFixed)
 	mux.HandleFunc("POST /api/v1/tasks", a.createTask)
 	mux.HandleFunc("GET /api/v1/tasks", a.listTasks)
 	mux.HandleFunc("GET /api/v1/tasks/{id}", a.getTask)
@@ -219,6 +236,146 @@ func (a *API) simulateIncorrectIndex(w http.ResponseWriter, r *http.Request) {
 		"status", status,
 	)
 	writeJSON(w, http.StatusOK, events)
+}
+func (a *API) simulateNPlusOne(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	queryCount := 0
+
+	rows, err := a.db.Query(r.Context(), `
+		SELECT id, name
+		FROM n_plus_one_authors
+		ORDER BY id
+		LIMIT 50
+	`)
+	queryCount++
+	a.dbQueries.WithLabelValues("n_plus_one_simulation").Inc()
+	if err != nil {
+		a.dbQueryDuration.WithLabelValues("n_plus_one_simulation").Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+
+	authors := make([]nPlusOneAuthor, 0, 50)
+	for rows.Next() {
+		var author nPlusOneAuthor
+		if err := rows.Scan(&author.ID, &author.Name); err != nil {
+			rows.Close()
+			a.dbQueryDuration.WithLabelValues("n_plus_one_simulation").Observe(time.Since(start).Seconds())
+			a.internalError(w, err)
+			return
+		}
+		authors = append(authors, author)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		a.dbQueryDuration.WithLabelValues("n_plus_one_simulation").Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+	rows.Close()
+
+	for i := range authors {
+		bookRows, err := a.db.Query(r.Context(), `
+			SELECT id, title, published_at
+			FROM n_plus_one_books
+			WHERE author_id = $1
+			ORDER BY id
+		`, authors[i].ID)
+		queryCount++
+		a.dbQueries.WithLabelValues("n_plus_one_simulation").Inc()
+		if err != nil {
+			a.dbQueryDuration.WithLabelValues("n_plus_one_simulation").Observe(time.Since(start).Seconds())
+			a.internalError(w, err)
+			return
+		}
+
+		for bookRows.Next() {
+			var book nPlusOneBook
+			if err := bookRows.Scan(&book.ID, &book.Title, &book.PublishedAt); err != nil {
+				bookRows.Close()
+				a.dbQueryDuration.WithLabelValues("n_plus_one_simulation").Observe(time.Since(start).Seconds())
+				a.internalError(w, err)
+				return
+			}
+			authors[i].Books = append(authors[i].Books, book)
+		}
+		if err := bookRows.Err(); err != nil {
+			bookRows.Close()
+			a.dbQueryDuration.WithLabelValues("n_plus_one_simulation").Observe(time.Since(start).Seconds())
+			a.internalError(w, err)
+			return
+		}
+		bookRows.Close()
+	}
+
+	duration := time.Since(start)
+	a.dbQueryDuration.WithLabelValues("n_plus_one_simulation").Observe(duration.Seconds())
+	a.logger.Info("database query completed",
+		"operation", "n_plus_one_simulation",
+		"duration_ms", float64(duration)/float64(time.Millisecond),
+		"query_count", queryCount,
+		"authors", len(authors),
+	)
+	writeJSON(w, http.StatusOK, authors)
+}
+func (a *API) simulateNPlusOneFixed(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	rows, err := a.db.Query(r.Context(), `
+		SELECT a.id, a.name, b.id, b.title, b.published_at
+		FROM n_plus_one_authors AS a
+		LEFT JOIN n_plus_one_books AS b ON b.author_id = a.id
+		WHERE a.id <= 50
+		ORDER BY a.id, b.id
+	`)
+	a.dbQueries.WithLabelValues("n_plus_one_fixed_simulation").Inc()
+	if err != nil {
+		a.dbQueryDuration.WithLabelValues("n_plus_one_fixed_simulation").Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+	defer rows.Close()
+
+	authors := make([]nPlusOneAuthor, 0, 50)
+	authorIndex := map[int64]int{}
+	for rows.Next() {
+		var authorID int64
+		var authorName string
+		var bookID *int64
+		var bookTitle *string
+		var publishedAt *time.Time
+		if err := rows.Scan(&authorID, &authorName, &bookID, &bookTitle, &publishedAt); err != nil {
+			a.dbQueryDuration.WithLabelValues("n_plus_one_fixed_simulation").Observe(time.Since(start).Seconds())
+			a.internalError(w, err)
+			return
+		}
+
+		index, exists := authorIndex[authorID]
+		if !exists {
+			index = len(authors)
+			authorIndex[authorID] = index
+			authors = append(authors, nPlusOneAuthor{ID: authorID, Name: authorName})
+		}
+		if bookID != nil && bookTitle != nil && publishedAt != nil {
+			authors[index].Books = append(authors[index].Books, nPlusOneBook{
+				ID: *bookID, Title: *bookTitle, PublishedAt: *publishedAt,
+			})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		a.dbQueryDuration.WithLabelValues("n_plus_one_fixed_simulation").Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+
+	duration := time.Since(start)
+	a.dbQueryDuration.WithLabelValues("n_plus_one_fixed_simulation").Observe(duration.Seconds())
+	a.logger.Info("database query completed",
+		"operation", "n_plus_one_fixed_simulation",
+		"duration_ms", float64(duration)/float64(time.Millisecond),
+		"query_count", 1,
+		"authors", len(authors),
+	)
+	writeJSON(w, http.StatusOK, authors)
 }
 func (a *API) simulateIndexBloat(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
