@@ -90,6 +90,11 @@ type aggregationLabResult struct {
 	EventCount       int64     `json:"event_count"`
 	TotalAmountCents int64     `json:"total_amount_cents"`
 }
+type unboundedQueryRecord struct {
+	ID      int64  `json:"id"`
+	Title   string `json:"title"`
+	Details string `json:"details"`
+}
 
 func New(db *pgxpool.Pool, reg *prometheus.Registry, logger *slog.Logger) http.Handler {
 	a := &API{
@@ -133,6 +138,8 @@ func New(db *pgxpool.Pool, reg *prometheus.Registry, logger *slog.Logger) http.H
 	mux.HandleFunc("GET /api/v1/simulate/sorting-without-index", a.simulateSortingWithoutIndex)
 	mux.HandleFunc("GET /api/v1/simulate/wildcard-search", a.simulateWildcardSearch)
 	mux.HandleFunc("GET /api/v1/simulate/excessive-aggregation", a.simulateExcessiveAggregation)
+	mux.HandleFunc("GET /api/v1/simulate/unbounded-query", a.simulateUnboundedQuery)
+	mux.HandleFunc("GET /api/v1/simulate/bounded-query", a.simulateBoundedQuery)
 	mux.HandleFunc("POST /api/v1/tasks", a.createTask)
 	mux.HandleFunc("GET /api/v1/tasks", a.listTasks)
 	mux.HandleFunc("GET /api/v1/tasks/{id}", a.getTask)
@@ -495,6 +502,68 @@ func (a *API) simulateExcessiveAggregation(w http.ResponseWriter, r *http.Reques
 		"page_size", pageSize,
 	)
 	writeJSON(w, http.StatusOK, results)
+}
+func (a *API) simulateUnboundedQuery(w http.ResponseWriter, r *http.Request) {
+	a.simulateRecordQuery(w, r, false)
+}
+func (a *API) simulateBoundedQuery(w http.ResponseWriter, r *http.Request) {
+	a.simulateRecordQuery(w, r, true)
+}
+func (a *API) simulateRecordQuery(w http.ResponseWriter, r *http.Request, bounded bool) {
+	const pageSize = 100
+
+	operation := "unbounded_query_simulation"
+	query := `
+		SELECT id, title, details
+		FROM unbounded_query_lab_records
+		ORDER BY id
+	`
+	if bounded {
+		operation = "bounded_query_simulation"
+		query += " LIMIT $1"
+	}
+
+	start := time.Now()
+	var rows pgx.Rows
+	var err error
+	if bounded {
+		rows, err = a.db.Query(r.Context(), query, pageSize)
+	} else {
+		rows, err = a.db.Query(r.Context(), query)
+	}
+	a.dbQueries.WithLabelValues(operation).Inc()
+	if err != nil {
+		a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+	defer rows.Close()
+
+	records := make([]unboundedQueryRecord, 0, pageSize)
+	for rows.Next() {
+		var record unboundedQueryRecord
+		if err := rows.Scan(&record.ID, &record.Title, &record.Details); err != nil {
+			a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+			a.internalError(w, err)
+			return
+		}
+		records = append(records, record)
+	}
+	if err := rows.Err(); err != nil {
+		a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+
+	duration := time.Since(start)
+	a.dbQueryDuration.WithLabelValues(operation).Observe(duration.Seconds())
+	a.logger.Info("database query completed",
+		"operation", operation,
+		"duration_ms", float64(duration)/float64(time.Millisecond),
+		"rows", len(records),
+		"bounded", bounded,
+	)
+	writeJSON(w, http.StatusOK, records)
 }
 func (a *API) simulateIncorrectIndex(w http.ResponseWriter, r *http.Request) {
 	const tenantID = 7

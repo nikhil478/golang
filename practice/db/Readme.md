@@ -42,6 +42,8 @@ curl -i http://localhost:8080/api/v1/simulate/keyset-pagination
 curl -i http://localhost:8080/api/v1/simulate/sorting-without-index
 curl -i http://localhost:8080/api/v1/simulate/wildcard-search
 curl -i http://localhost:8080/api/v1/simulate/excessive-aggregation
+curl -i http://localhost:8080/api/v1/simulate/unbounded-query
+curl -i http://localhost:8080/api/v1/simulate/bounded-query
 
 curl -i -X POST http://localhost:8080/api/v1/tasks \
   -H 'Content-Type: application/json' \
@@ -104,5 +106,6 @@ This is a learning baseline, not a production deployment template. Before exposi
 11. Use the sorting exercise to compare a sort without a supporting index against an indexed plan. Follow [docs/sorting-without-index.md](./docs/sorting-without-index.md).
 12. Use the wildcard-search exercise to compare an unindexed substring search with a trigram index. Follow [docs/wildcard-searches.md](./docs/wildcard-searches.md).
 13. Use the excessive-aggregation exercise to inspect high-cardinality grouping, memory use, and temporary I/O. Follow [docs/excessive-aggregation.md](./docs/excessive-aggregation.md).
-14. Trigger invalid requests and compare 4xx and 5xx rates.
-15. Restart the API and inspect Prometheus scrape health and Grafana gaps.
+14. Use the unbounded-query exercise to compare returning the entire dataset with a bounded page. Follow [docs/unbounded-queries.md](./docs/unbounded-queries.md).
+15. Trigger invalid requests and compare 4xx and 5xx rates.
+16. Restart the API and inspect Prometheus scrape health and Grafana gaps.
