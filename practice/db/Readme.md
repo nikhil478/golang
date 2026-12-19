@@ -123,7 +123,8 @@ This is a learning baseline, not a production deployment template. Before exposi
 21. Use the idle-connections exercise to distinguish reusable idle pool connections from leaks and excess capacity. Follow [docs/idle-connections.md](./docs/idle-connections.md).
 22. Use the connection-storm exercise to observe connection creation during a synchronized API scale-up/restart. Follow [docs/connection-storms.md](./docs/connection-storms.md).
 23. Use the stale-connections exercise to terminate local idle API sessions and observe pool recovery on reuse. Follow [docs/stale-connections.md](./docs/stale-connections.md).
-24. Use the connection-timeout exercise to trigger a one-second pool-acquisition timeout under controlled load. Follow [docs/connection-timeouts.md](./docs/connection-timeouts.md).
-25. Use the long-running-transaction exercise to observe a held row lock, `idle in transaction`, and occupied pool connections. Follow [docs/long-running-transactions.md](./docs/long-running-transactions.md).
-26. Trigger invalid requests and compare 4xx and 5xx rates.
-27. Restart the API and inspect Prometheus scrape health and Grafana gaps.
+24. Use the missing-connection-lifetime exercise to simulate infrastructure closing aged connections and compare reactive recovery with proactive pool rotation. Follow [docs/missing-connection-lifetime.md](./docs/missing-connection-lifetime.md).
+25. Use the connection-timeout exercise to trigger a one-second pool-acquisition timeout under controlled load. Follow [docs/connection-timeouts.md](./docs/connection-timeouts.md).
+26. Use the long-running-transaction exercise to observe a held row lock, `idle in transaction`, and occupied pool connections. Follow [docs/long-running-transactions.md](./docs/long-running-transactions.md).
+27. Trigger invalid requests and compare 4xx and 5xx rates.
+28. Restart the API and inspect Prometheus scrape health and Grafana gaps.
