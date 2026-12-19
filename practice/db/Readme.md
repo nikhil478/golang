@@ -47,6 +47,7 @@ curl -i http://localhost:8080/api/v1/simulate/bounded-query
 curl -i http://localhost:8080/api/v1/simulate/poor-query-plan
 curl -i 'http://localhost:8080/api/v1/simulate/parameter-sensitive-plan?tenant_id=1'
 curl -i http://localhost:8080/api/v1/simulate/pool-exhaustion
+curl -i http://localhost:8080/api/v1/simulate/connection-leak
 
 curl -i -X POST http://localhost:8080/api/v1/tasks \
   -H 'Content-Type: application/json' \
@@ -113,5 +114,6 @@ This is a learning baseline, not a production deployment template. Before exposi
 15. Use the poor-query-plan exercise to compare a plan before and after refreshing statistics on skewed data. Follow [docs/poor-query-plans.md](./docs/poor-query-plans.md).
 16. Use the parameter-sensitive-plan exercise to compare custom and generic plans for hot and rare parameter values. Follow [docs/parameter-sensitive-plans.md](./docs/parameter-sensitive-plans.md).
 17. Use the connection-pool exercise to observe per-instance pool saturation under controlled concurrency. Follow [docs/connection-pool-exhaustion.md](./docs/connection-pool-exhaustion.md).
-18. Trigger invalid requests and compare 4xx and 5xx rates.
-19. Restart the API and inspect Prometheus scrape health and Grafana gaps.
+18. Use the connection-leak exercise to observe connections that remain acquired after a request completes. Follow [docs/connection-leaks.md](./docs/connection-leaks.md).
+19. Trigger invalid requests and compare 4xx and 5xx rates.
+20. Restart the API and inspect Prometheus scrape health and Grafana gaps.

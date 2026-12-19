@@ -152,6 +152,7 @@ func New(db *pgxpool.Pool, reg *prometheus.Registry, logger *slog.Logger) http.H
 	mux.HandleFunc("GET /api/v1/simulate/poor-query-plan", a.simulatePoorQueryPlan)
 	mux.HandleFunc("GET /api/v1/simulate/parameter-sensitive-plan", a.simulateParameterSensitivePlan)
 	mux.HandleFunc("GET /api/v1/simulate/pool-exhaustion", a.simulatePoolExhaustion)
+	mux.HandleFunc("GET /api/v1/simulate/connection-leak", a.simulateConnectionLeak)
 	mux.HandleFunc("POST /api/v1/tasks", a.createTask)
 	mux.HandleFunc("GET /api/v1/tasks", a.listTasks)
 	mux.HandleFunc("GET /api/v1/tasks/{id}", a.getTask)
@@ -654,6 +655,38 @@ func (a *API) simulatePoolExhaustion(w http.ResponseWriter, r *http.Request) {
 		"operation", operation,
 		"duration_ms", float64(duration)/float64(time.Millisecond),
 	)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "completed"})
+}
+func (a *API) simulateConnectionLeak(w http.ResponseWriter, r *http.Request) {
+	const operation = "connection_leak_simulation"
+	start := time.Now()
+	a.dbQueries.WithLabelValues(operation).Inc()
+
+	conn, err := a.db.Acquire(r.Context())
+	if err != nil {
+		a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+
+	var result int
+	err = conn.QueryRow(r.Context(), `SELECT 1`).Scan(&result)
+	duration := time.Since(start)
+	a.dbQueryDuration.WithLabelValues(operation).Observe(duration.Seconds())
+	if err != nil {
+		conn.Release()
+		a.internalError(w, err)
+		return
+	}
+
+	stats := a.db.Stat()
+	a.logger.Info("database connection acquired for leak simulation",
+		"operation", operation,
+		"duration_ms", float64(duration)/float64(time.Millisecond),
+		"acquired_connections", stats.AcquiredConns(),
+		"max_connections", stats.MaxConns(),
+	)
+	// Deliberately omit conn.Release() to demonstrate a connection leak.
 	writeJSON(w, http.StatusOK, map[string]string{"status": "completed"})
 }
 func (a *API) simulateIncorrectIndex(w http.ResponseWriter, r *http.Request) {
