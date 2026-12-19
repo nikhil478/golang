@@ -79,6 +79,10 @@ type sortLabRecord struct {
 	SortKey int64  `json:"sort_key"`
 	Payload string `json:"payload"`
 }
+type wildcardSearchRecord struct {
+	ID      int64  `json:"id"`
+	Message string `json:"message"`
+}
 
 func New(db *pgxpool.Pool, reg *prometheus.Registry, logger *slog.Logger) http.Handler {
 	a := &API{
@@ -120,6 +124,7 @@ func New(db *pgxpool.Pool, reg *prometheus.Registry, logger *slog.Logger) http.H
 	mux.HandleFunc("GET /api/v1/simulate/inefficient-pagination", a.simulateInefficientPagination)
 	mux.HandleFunc("GET /api/v1/simulate/keyset-pagination", a.simulateKeysetPagination)
 	mux.HandleFunc("GET /api/v1/simulate/sorting-without-index", a.simulateSortingWithoutIndex)
+	mux.HandleFunc("GET /api/v1/simulate/wildcard-search", a.simulateWildcardSearch)
 	mux.HandleFunc("POST /api/v1/tasks", a.createTask)
 	mux.HandleFunc("GET /api/v1/tasks", a.listTasks)
 	mux.HandleFunc("GET /api/v1/tasks/{id}", a.getTask)
@@ -379,6 +384,53 @@ func (a *API) simulateSortingWithoutIndex(w http.ResponseWriter, r *http.Request
 		"duration_ms", float64(duration)/float64(time.Millisecond),
 		"rows", len(records),
 		"sort_group", sortGroup,
+	)
+	writeJSON(w, http.StatusOK, records)
+}
+func (a *API) simulateWildcardSearch(w http.ResponseWriter, r *http.Request) {
+	const searchPattern = "%timeout%"
+	const pageSize = 50
+	const operation = "wildcard_search_simulation"
+
+	start := time.Now()
+	rows, err := a.db.Query(r.Context(), `
+		SELECT id, message
+		FROM wildcard_search_lab_records
+		WHERE message ILIKE $1
+		ORDER BY id
+		LIMIT $2
+	`, searchPattern, pageSize)
+	a.dbQueries.WithLabelValues(operation).Inc()
+	if err != nil {
+		a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+	defer rows.Close()
+
+	records := make([]wildcardSearchRecord, 0, pageSize)
+	for rows.Next() {
+		var record wildcardSearchRecord
+		if err := rows.Scan(&record.ID, &record.Message); err != nil {
+			a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+			a.internalError(w, err)
+			return
+		}
+		records = append(records, record)
+	}
+	if err := rows.Err(); err != nil {
+		a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+
+	duration := time.Since(start)
+	a.dbQueryDuration.WithLabelValues(operation).Observe(duration.Seconds())
+	a.logger.Info("database query completed",
+		"operation", operation,
+		"duration_ms", float64(duration)/float64(time.Millisecond),
+		"rows", len(records),
+		"search_pattern", searchPattern,
 	)
 	writeJSON(w, http.StatusOK, records)
 }
