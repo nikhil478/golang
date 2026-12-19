@@ -117,5 +117,6 @@ This is a learning baseline, not a production deployment template. Before exposi
 18. Use the connection-leak exercise to observe connections that remain acquired after a request completes. Follow [docs/connection-leaks.md](./docs/connection-leaks.md).
 19. Use the too-many-connections exercise to compare combined API pool demand with a constrained PostgreSQL connection limit. Follow [docs/too-many-connections.md](./docs/too-many-connections.md).
 20. Use the idle-connections exercise to distinguish reusable idle pool connections from leaks and excess capacity. Follow [docs/idle-connections.md](./docs/idle-connections.md).
-21. Trigger invalid requests and compare 4xx and 5xx rates.
-22. Restart the API and inspect Prometheus scrape health and Grafana gaps.
+21. Use the connection-storm exercise to observe connection creation during a synchronized API scale-up/restart. Follow [docs/connection-storms.md](./docs/connection-storms.md).
+22. Trigger invalid requests and compare 4xx and 5xx rates.
+23. Restart the API and inspect Prometheus scrape health and Grafana gaps.
