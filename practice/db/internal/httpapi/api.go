@@ -66,6 +66,44 @@ type salesProduct struct {
 	ProductName  string `json:"product_name"`
 	RevenueCents int64  `json:"revenue_cents"`
 }
+type fullScanStatusCount struct {
+	Status  string `json:"status"`
+	Records int64  `json:"records"`
+}
+type paginationLabRecord struct {
+	ID      int64  `json:"id"`
+	Payload string `json:"payload"`
+}
+type sortLabRecord struct {
+	ID      int64  `json:"id"`
+	SortKey int64  `json:"sort_key"`
+	Payload string `json:"payload"`
+}
+type wildcardSearchRecord struct {
+	ID      int64  `json:"id"`
+	Message string `json:"message"`
+}
+type aggregationLabResult struct {
+	AccountID        int       `json:"account_id"`
+	ActivityDate     time.Time `json:"activity_date"`
+	CategoryID       int       `json:"category_id"`
+	EventCount       int64     `json:"event_count"`
+	TotalAmountCents int64     `json:"total_amount_cents"`
+}
+type unboundedQueryRecord struct {
+	ID      int64  `json:"id"`
+	Title   string `json:"title"`
+	Details string `json:"details"`
+}
+type poorQueryPlanSummary struct {
+	MatchingRows     int64 `json:"matching_rows"`
+	TotalAmountCents int64 `json:"total_amount_cents"`
+}
+type parameterSensitivePlanResult struct {
+	TenantID         int   `json:"tenant_id"`
+	MatchingRows     int64 `json:"matching_rows"`
+	TotalAmountCents int64 `json:"total_amount_cents"`
+}
 
 func New(db *pgxpool.Pool, reg *prometheus.Registry, logger *slog.Logger) http.Handler {
 	a := &API{
@@ -103,6 +141,16 @@ func New(db *pgxpool.Pool, reg *prometheus.Registry, logger *slog.Logger) http.H
 	mux.HandleFunc("GET /api/v1/simulate/n-plus-one-fixed", a.simulateNPlusOneFixed)
 	mux.HandleFunc("GET /api/v1/simulate/expensive-join", a.simulateExpensiveJoin)
 	mux.HandleFunc("GET /api/v1/simulate/expensive-join-fixed", a.simulateExpensiveJoinFixed)
+	mux.HandleFunc("GET /api/v1/simulate/full-table-scan", a.simulateFullTableScan)
+	mux.HandleFunc("GET /api/v1/simulate/inefficient-pagination", a.simulateInefficientPagination)
+	mux.HandleFunc("GET /api/v1/simulate/keyset-pagination", a.simulateKeysetPagination)
+	mux.HandleFunc("GET /api/v1/simulate/sorting-without-index", a.simulateSortingWithoutIndex)
+	mux.HandleFunc("GET /api/v1/simulate/wildcard-search", a.simulateWildcardSearch)
+	mux.HandleFunc("GET /api/v1/simulate/excessive-aggregation", a.simulateExcessiveAggregation)
+	mux.HandleFunc("GET /api/v1/simulate/unbounded-query", a.simulateUnboundedQuery)
+	mux.HandleFunc("GET /api/v1/simulate/bounded-query", a.simulateBoundedQuery)
+	mux.HandleFunc("GET /api/v1/simulate/poor-query-plan", a.simulatePoorQueryPlan)
+	mux.HandleFunc("GET /api/v1/simulate/parameter-sensitive-plan", a.simulateParameterSensitivePlan)
 	mux.HandleFunc("POST /api/v1/tasks", a.createTask)
 	mux.HandleFunc("GET /api/v1/tasks", a.listTasks)
 	mux.HandleFunc("GET /api/v1/tasks/{id}", a.getTask)
@@ -198,6 +246,393 @@ func (a *API) simulateMissingIndex(w http.ResponseWriter, r *http.Request) {
 		"severity", severity,
 	)
 	writeJSON(w, http.StatusOK, events)
+}
+func (a *API) simulateFullTableScan(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	rows, err := a.db.Query(r.Context(), `
+		SELECT status, COUNT(*)
+		FROM full_scan_lab_records
+		GROUP BY status
+		ORDER BY status
+	`)
+	if err != nil {
+		a.dbQueryDuration.WithLabelValues("full_table_scan_simulation").Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+	defer rows.Close()
+
+	counts := make([]fullScanStatusCount, 0, 4)
+	var totalRecords int64
+	for rows.Next() {
+		var count fullScanStatusCount
+		if err := rows.Scan(&count.Status, &count.Records); err != nil {
+			a.dbQueryDuration.WithLabelValues("full_table_scan_simulation").Observe(time.Since(start).Seconds())
+			a.internalError(w, err)
+			return
+		}
+		totalRecords += count.Records
+		counts = append(counts, count)
+	}
+	if err := rows.Err(); err != nil {
+		a.dbQueryDuration.WithLabelValues("full_table_scan_simulation").Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+
+	duration := time.Since(start)
+	a.dbQueryDuration.WithLabelValues("full_table_scan_simulation").Observe(duration.Seconds())
+	a.logger.Info("database query completed",
+		"operation", "full_table_scan_simulation",
+		"duration_ms", float64(duration)/float64(time.Millisecond),
+		"groups", len(counts),
+		"records_aggregated", totalRecords,
+	)
+	writeJSON(w, http.StatusOK, counts)
+}
+func (a *API) simulateInefficientPagination(w http.ResponseWriter, r *http.Request) {
+	a.simulatePagination(w, r, false)
+}
+func (a *API) simulateKeysetPagination(w http.ResponseWriter, r *http.Request) {
+	a.simulatePagination(w, r, true)
+}
+func (a *API) simulatePagination(w http.ResponseWriter, r *http.Request, useKeyset bool) {
+	const defaultPosition = 250000
+	const pageSize = 50
+
+	operation := "inefficient_pagination_simulation"
+	positionParam := "offset"
+	query := `
+		SELECT id, payload
+		FROM pagination_lab_records
+		ORDER BY id
+		LIMIT $2 OFFSET $1
+	`
+	position := int64(defaultPosition)
+	if useKeyset {
+		operation = "keyset_pagination_simulation"
+		positionParam = "after_id"
+		query = `
+			SELECT id, payload
+			FROM pagination_lab_records
+			WHERE id > $1
+			ORDER BY id
+			LIMIT $2
+		`
+	}
+	if _, provided := r.URL.Query()[positionParam]; provided {
+		value := r.URL.Query().Get(positionParam)
+		parsed, err := strconv.ParseInt(value, 10, 64)
+		if err != nil || parsed < 0 {
+			writeError(w, http.StatusBadRequest, positionParam+" must be a non-negative integer")
+			return
+		}
+		position = parsed
+	}
+
+	start := time.Now()
+	rows, err := a.db.Query(r.Context(), query, position, pageSize)
+	a.dbQueries.WithLabelValues(operation).Inc()
+	if err != nil {
+		a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+	defer rows.Close()
+
+	records := make([]paginationLabRecord, 0, pageSize)
+	for rows.Next() {
+		var record paginationLabRecord
+		if err := rows.Scan(&record.ID, &record.Payload); err != nil {
+			a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+			a.internalError(w, err)
+			return
+		}
+		records = append(records, record)
+	}
+	if err := rows.Err(); err != nil {
+		a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+
+	duration := time.Since(start)
+	a.dbQueryDuration.WithLabelValues(operation).Observe(duration.Seconds())
+	a.logger.Info("database query completed",
+		"operation", operation,
+		"duration_ms", float64(duration)/float64(time.Millisecond),
+		"rows", len(records),
+		positionParam, position,
+	)
+	writeJSON(w, http.StatusOK, records)
+}
+func (a *API) simulateSortingWithoutIndex(w http.ResponseWriter, r *http.Request) {
+	const sortGroup = 3
+	const pageSize = 50
+	const operation = "sorting_without_index_simulation"
+
+	start := time.Now()
+	rows, err := a.db.Query(r.Context(), `
+		SELECT id, sort_key, payload
+		FROM sorting_lab_records
+		WHERE sort_group = $1
+		ORDER BY sort_key DESC, id DESC
+		LIMIT $2
+	`, sortGroup, pageSize)
+	a.dbQueries.WithLabelValues(operation).Inc()
+	if err != nil {
+		a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+	defer rows.Close()
+
+	records := make([]sortLabRecord, 0, pageSize)
+	for rows.Next() {
+		var record sortLabRecord
+		if err := rows.Scan(&record.ID, &record.SortKey, &record.Payload); err != nil {
+			a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+			a.internalError(w, err)
+			return
+		}
+		records = append(records, record)
+	}
+	if err := rows.Err(); err != nil {
+		a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+
+	duration := time.Since(start)
+	a.dbQueryDuration.WithLabelValues(operation).Observe(duration.Seconds())
+	a.logger.Info("database query completed",
+		"operation", operation,
+		"duration_ms", float64(duration)/float64(time.Millisecond),
+		"rows", len(records),
+		"sort_group", sortGroup,
+	)
+	writeJSON(w, http.StatusOK, records)
+}
+func (a *API) simulateWildcardSearch(w http.ResponseWriter, r *http.Request) {
+	const searchPattern = "%timeout%"
+	const pageSize = 50
+	const operation = "wildcard_search_simulation"
+
+	start := time.Now()
+	rows, err := a.db.Query(r.Context(), `
+		SELECT id, message
+		FROM wildcard_search_lab_records
+		WHERE message ILIKE $1
+		ORDER BY id
+		LIMIT $2
+	`, searchPattern, pageSize)
+	a.dbQueries.WithLabelValues(operation).Inc()
+	if err != nil {
+		a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+	defer rows.Close()
+
+	records := make([]wildcardSearchRecord, 0, pageSize)
+	for rows.Next() {
+		var record wildcardSearchRecord
+		if err := rows.Scan(&record.ID, &record.Message); err != nil {
+			a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+			a.internalError(w, err)
+			return
+		}
+		records = append(records, record)
+	}
+	if err := rows.Err(); err != nil {
+		a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+
+	duration := time.Since(start)
+	a.dbQueryDuration.WithLabelValues(operation).Observe(duration.Seconds())
+	a.logger.Info("database query completed",
+		"operation", operation,
+		"duration_ms", float64(duration)/float64(time.Millisecond),
+		"rows", len(records),
+		"search_pattern", searchPattern,
+	)
+	writeJSON(w, http.StatusOK, records)
+}
+func (a *API) simulateExcessiveAggregation(w http.ResponseWriter, r *http.Request) {
+	const pageSize = 50
+	const operation = "excessive_aggregation_simulation"
+
+	start := time.Now()
+	rows, err := a.db.Query(r.Context(), `
+		SELECT account_id, activity_date, category_id,
+		       COUNT(*) AS event_count,
+		       SUM(amount_cents) AS total_amount_cents
+		FROM aggregation_lab_events
+		GROUP BY account_id, activity_date, category_id
+		ORDER BY total_amount_cents DESC, account_id, activity_date, category_id
+		LIMIT $1
+	`, pageSize)
+	a.dbQueries.WithLabelValues(operation).Inc()
+	if err != nil {
+		a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+	defer rows.Close()
+
+	results := make([]aggregationLabResult, 0, pageSize)
+	for rows.Next() {
+		var result aggregationLabResult
+		if err := rows.Scan(
+			&result.AccountID,
+			&result.ActivityDate,
+			&result.CategoryID,
+			&result.EventCount,
+			&result.TotalAmountCents,
+		); err != nil {
+			a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+			a.internalError(w, err)
+			return
+		}
+		results = append(results, result)
+	}
+	if err := rows.Err(); err != nil {
+		a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+
+	duration := time.Since(start)
+	a.dbQueryDuration.WithLabelValues(operation).Observe(duration.Seconds())
+	a.logger.Info("database query completed",
+		"operation", operation,
+		"duration_ms", float64(duration)/float64(time.Millisecond),
+		"rows", len(results),
+		"page_size", pageSize,
+	)
+	writeJSON(w, http.StatusOK, results)
+}
+func (a *API) simulateUnboundedQuery(w http.ResponseWriter, r *http.Request) {
+	a.simulateRecordQuery(w, r, false)
+}
+func (a *API) simulateBoundedQuery(w http.ResponseWriter, r *http.Request) {
+	a.simulateRecordQuery(w, r, true)
+}
+func (a *API) simulateRecordQuery(w http.ResponseWriter, r *http.Request, bounded bool) {
+	const pageSize = 100
+
+	operation := "unbounded_query_simulation"
+	query := `
+		SELECT id, title, details
+		FROM unbounded_query_lab_records
+		ORDER BY id
+	`
+	if bounded {
+		operation = "bounded_query_simulation"
+		query += " LIMIT $1"
+	}
+
+	start := time.Now()
+	var rows pgx.Rows
+	var err error
+	if bounded {
+		rows, err = a.db.Query(r.Context(), query, pageSize)
+	} else {
+		rows, err = a.db.Query(r.Context(), query)
+	}
+	a.dbQueries.WithLabelValues(operation).Inc()
+	if err != nil {
+		a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+	defer rows.Close()
+
+	records := make([]unboundedQueryRecord, 0, pageSize)
+	for rows.Next() {
+		var record unboundedQueryRecord
+		if err := rows.Scan(&record.ID, &record.Title, &record.Details); err != nil {
+			a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+			a.internalError(w, err)
+			return
+		}
+		records = append(records, record)
+	}
+	if err := rows.Err(); err != nil {
+		a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+
+	duration := time.Since(start)
+	a.dbQueryDuration.WithLabelValues(operation).Observe(duration.Seconds())
+	a.logger.Info("database query completed",
+		"operation", operation,
+		"duration_ms", float64(duration)/float64(time.Millisecond),
+		"rows", len(records),
+		"bounded", bounded,
+	)
+	writeJSON(w, http.StatusOK, records)
+}
+func (a *API) simulatePoorQueryPlan(w http.ResponseWriter, r *http.Request) {
+	const operation = "poor_query_plan_simulation"
+	start := time.Now()
+	var summary poorQueryPlanSummary
+	err := a.db.QueryRow(r.Context(), `
+		SELECT COUNT(*), SUM(amount_cents)
+		FROM poor_query_plan_lab_events
+		WHERE cohort = 'common'
+	`).Scan(&summary.MatchingRows, &summary.TotalAmountCents)
+	a.dbQueries.WithLabelValues(operation).Inc()
+	duration := time.Since(start)
+	a.dbQueryDuration.WithLabelValues(operation).Observe(duration.Seconds())
+	if err != nil {
+		a.internalError(w, err)
+		return
+	}
+
+	a.logger.Info("database query completed",
+		"operation", operation,
+		"duration_ms", float64(duration)/float64(time.Millisecond),
+		"matching_rows", summary.MatchingRows,
+	)
+	writeJSON(w, http.StatusOK, summary)
+}
+func (a *API) simulateParameterSensitivePlan(w http.ResponseWriter, r *http.Request) {
+	const operation = "parameter_sensitive_plan_simulation"
+	const maxTenantID = 60001
+
+	tenantID, err := strconv.Atoi(r.URL.Query().Get("tenant_id"))
+	if err != nil || tenantID < 1 || tenantID > maxTenantID {
+		writeError(w, http.StatusBadRequest, "tenant_id must be an integer between 1 and 60001")
+		return
+	}
+
+	start := time.Now()
+	var result parameterSensitivePlanResult
+	result.TenantID = tenantID
+	err = a.db.QueryRow(r.Context(), `
+		SELECT COUNT(*), SUM(amount_cents)
+		FROM parameter_sensitive_lab_events
+		WHERE tenant_id = $1
+	`, tenantID).Scan(&result.MatchingRows, &result.TotalAmountCents)
+	a.dbQueries.WithLabelValues(operation).Inc()
+	duration := time.Since(start)
+	a.dbQueryDuration.WithLabelValues(operation).Observe(duration.Seconds())
+	if err != nil {
+		a.internalError(w, err)
+		return
+	}
+
+	a.logger.Info("database query completed",
+		"operation", operation,
+		"duration_ms", float64(duration)/float64(time.Millisecond),
+		"tenant_id", tenantID,
+		"matching_rows", result.MatchingRows,
+	)
+	writeJSON(w, http.StatusOK, result)
 }
 func (a *API) simulateIncorrectIndex(w http.ResponseWriter, r *http.Request) {
 	const tenantID = 7

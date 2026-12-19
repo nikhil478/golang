@@ -36,6 +36,16 @@ curl -i http://localhost:8080/api/v1/simulate/n-plus-one
 curl -i http://localhost:8080/api/v1/simulate/n-plus-one-fixed
 curl -i http://localhost:8080/api/v1/simulate/expensive-join
 curl -i http://localhost:8080/api/v1/simulate/expensive-join-fixed
+curl -i http://localhost:8080/api/v1/simulate/full-table-scan
+curl -i http://localhost:8080/api/v1/simulate/inefficient-pagination
+curl -i http://localhost:8080/api/v1/simulate/keyset-pagination
+curl -i http://localhost:8080/api/v1/simulate/sorting-without-index
+curl -i http://localhost:8080/api/v1/simulate/wildcard-search
+curl -i http://localhost:8080/api/v1/simulate/excessive-aggregation
+curl -i http://localhost:8080/api/v1/simulate/unbounded-query
+curl -i http://localhost:8080/api/v1/simulate/bounded-query
+curl -i http://localhost:8080/api/v1/simulate/poor-query-plan
+curl -i 'http://localhost:8080/api/v1/simulate/parameter-sensitive-plan?tenant_id=1'
 
 curl -i -X POST http://localhost:8080/api/v1/tasks \
   -H 'Content-Type: application/json' \
@@ -54,7 +64,7 @@ curl -s http://localhost:8080/metrics
 - `http_requests_total{method,route,status}` — request counter
 - `http_request_duration_seconds{method,route}` — request latency histogram
 - `db_pool_total_connections`, `db_pool_idle_connections`, `db_pool_acquired_connections`, `db_pool_max_connections` — pgx pool state
-- `db_query_duration_seconds{operation}` — database query duration for the slow-query and index simulations
+- `db_query_duration_seconds{operation}` — database query duration for simulated database operations
 - `db_queries_total{operation}` — database query count for simulated database operations
 - PostgreSQL server metrics, including `pg_stat_statements`, from postgres_exporter
 - Go runtime and process collectors — goroutines, GC, heap, CPU and memory process metrics
@@ -93,5 +103,13 @@ This is a learning baseline, not a production deployment template. Before exposi
 6. Use the index-bloat exercise to create sparse pages in a dedicated B-tree index, compare its size and query buffers, then rebuild it with `REINDEX`. Follow [docs/index-bloat.md](./docs/index-bloat.md).
 7. Use the N+1 exercise to compare 51 database round trips with one join query. Follow [docs/n-plus-one.md](./docs/n-plus-one.md).
 8. Use the expensive-JOIN exercise to examine broad materialization and filter placement across joined tables. Follow [docs/expensive-joins.md](./docs/expensive-joins.md).
-9. Trigger invalid requests and compare 4xx and 5xx rates.
-10. Restart the API and inspect Prometheus scrape health and Grafana gaps.
+9. Use the full-table-scan exercise to investigate an aggregate that legitimately reads every row, and distinguish it from a selective query missing an index. Follow [docs/full-table-scans.md](./docs/full-table-scans.md).
+10. Use the pagination exercise to compare deep `OFFSET` pagination with keyset pagination. Follow [docs/inefficient-pagination.md](./docs/inefficient-pagination.md).
+11. Use the sorting exercise to compare a sort without a supporting index against an indexed plan. Follow [docs/sorting-without-index.md](./docs/sorting-without-index.md).
+12. Use the wildcard-search exercise to compare an unindexed substring search with a trigram index. Follow [docs/wildcard-searches.md](./docs/wildcard-searches.md).
+13. Use the excessive-aggregation exercise to inspect high-cardinality grouping, memory use, and temporary I/O. Follow [docs/excessive-aggregation.md](./docs/excessive-aggregation.md).
+14. Use the unbounded-query exercise to compare returning the entire dataset with a bounded page. Follow [docs/unbounded-queries.md](./docs/unbounded-queries.md).
+15. Use the poor-query-plan exercise to compare a plan before and after refreshing statistics on skewed data. Follow [docs/poor-query-plans.md](./docs/poor-query-plans.md).
+16. Use the parameter-sensitive-plan exercise to compare custom and generic plans for hot and rare parameter values. Follow [docs/parameter-sensitive-plans.md](./docs/parameter-sensitive-plans.md).
+17. Trigger invalid requests and compare 4xx and 5xx rates.
+18. Restart the API and inspect Prometheus scrape health and Grafana gaps.

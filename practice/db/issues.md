@@ -7,12 +7,12 @@ These are among the most common production database problems.
 
     Issue	                           What happens in production
 Slow queries	                Queries take longer than expected
-Missing indexes	                Full table/collection scans
+Missing indexes	                No suitable index exists for a selective query, potentially forcing a scan
 Incorrect indexes	            Database cannot efficiently use available indexes
 Index fragmentation/bloat	    Indexes consume unnecessary storage and degrade performance
 N+1 queries	                    Application executes too many queries for one request
 Expensive JOINs	                Large tables produce expensive join operations
-Full table scans	            Database examines many unnecessary records
+Full table scans	            The chosen plan reads every row; investigate whether that is appropriate
 Inefficient pagination	        Large OFFSET values cause performance degradation
 Sorting without indexes	        Database performs expensive in-memory or disk sorting
 Wildcard searches	            Leading wildcard patterns can prevent normal index usage

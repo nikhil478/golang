@@ -4,7 +4,7 @@
 
 The incident-search endpoint has become slow under concurrent traffic. The API is running as two instances behind Nginx, and both share PostgreSQL. Your task is to use request and database metrics, PostgreSQL query plans and statistics, and application logs to determine whether the query is scanning more rows than necessary.
 
-The local-only route `GET /api/v1/simulate/missing-index` searches a seeded 200,000-row `incident_events` table by service and severity, then returns the newest 50 matching events. The table intentionally has no index for those filters and sort order. Do not add an index or change the query until you have captured the baseline.
+The local-only route `GET /api/v1/simulate/missing-index` searches a seeded 200,000-row `incident_events` table by service and severity, then returns the newest 50 matching events. The table intentionally has no index for those selective filters and sort order. This exercise looks for a missing access path: the full scan is the symptom, and adding a suitable index is one candidate remedy. Do not add an index or change the query until you have captured the baseline. For a full scan that may be appropriate because the query needs every row, see [full-table-scans.md](./full-table-scans.md).
 
 ## Start the lab
 
