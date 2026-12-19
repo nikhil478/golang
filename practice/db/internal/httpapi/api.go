@@ -95,6 +95,10 @@ type unboundedQueryRecord struct {
 	Title   string `json:"title"`
 	Details string `json:"details"`
 }
+type poorQueryPlanSummary struct {
+	MatchingRows     int64 `json:"matching_rows"`
+	TotalAmountCents int64 `json:"total_amount_cents"`
+}
 
 func New(db *pgxpool.Pool, reg *prometheus.Registry, logger *slog.Logger) http.Handler {
 	a := &API{
@@ -140,6 +144,7 @@ func New(db *pgxpool.Pool, reg *prometheus.Registry, logger *slog.Logger) http.H
 	mux.HandleFunc("GET /api/v1/simulate/excessive-aggregation", a.simulateExcessiveAggregation)
 	mux.HandleFunc("GET /api/v1/simulate/unbounded-query", a.simulateUnboundedQuery)
 	mux.HandleFunc("GET /api/v1/simulate/bounded-query", a.simulateBoundedQuery)
+	mux.HandleFunc("GET /api/v1/simulate/poor-query-plan", a.simulatePoorQueryPlan)
 	mux.HandleFunc("POST /api/v1/tasks", a.createTask)
 	mux.HandleFunc("GET /api/v1/tasks", a.listTasks)
 	mux.HandleFunc("GET /api/v1/tasks/{id}", a.getTask)
@@ -564,6 +569,30 @@ func (a *API) simulateRecordQuery(w http.ResponseWriter, r *http.Request, bounde
 		"bounded", bounded,
 	)
 	writeJSON(w, http.StatusOK, records)
+}
+func (a *API) simulatePoorQueryPlan(w http.ResponseWriter, r *http.Request) {
+	const operation = "poor_query_plan_simulation"
+	start := time.Now()
+	var summary poorQueryPlanSummary
+	err := a.db.QueryRow(r.Context(), `
+		SELECT COUNT(*), SUM(amount_cents)
+		FROM poor_query_plan_lab_events
+		WHERE cohort = 'common'
+	`).Scan(&summary.MatchingRows, &summary.TotalAmountCents)
+	a.dbQueries.WithLabelValues(operation).Inc()
+	duration := time.Since(start)
+	a.dbQueryDuration.WithLabelValues(operation).Observe(duration.Seconds())
+	if err != nil {
+		a.internalError(w, err)
+		return
+	}
+
+	a.logger.Info("database query completed",
+		"operation", operation,
+		"duration_ms", float64(duration)/float64(time.Millisecond),
+		"matching_rows", summary.MatchingRows,
+	)
+	writeJSON(w, http.StatusOK, summary)
 }
 func (a *API) simulateIncorrectIndex(w http.ResponseWriter, r *http.Request) {
 	const tenantID = 7

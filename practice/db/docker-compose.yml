@@ -33,6 +33,7 @@ services:
       - ./migrations/012_create_wildcard_search_lab.sql:/docker-entrypoint-initdb.d/012_create_wildcard_search_lab.sql:ro
       - ./migrations/013_create_aggregation_lab.sql:/docker-entrypoint-initdb.d/013_create_aggregation_lab.sql:ro
       - ./migrations/014_create_unbounded_query_lab.sql:/docker-entrypoint-initdb.d/014_create_unbounded_query_lab.sql:ro
+      - ./migrations/015_create_poor_query_plan_lab.sql:/docker-entrypoint-initdb.d/015_create_poor_query_plan_lab.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U app -d tasks"]
       interval: 5s
