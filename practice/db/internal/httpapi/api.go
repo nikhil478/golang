@@ -151,6 +151,7 @@ func New(db *pgxpool.Pool, reg *prometheus.Registry, logger *slog.Logger) http.H
 	mux.HandleFunc("GET /api/v1/simulate/bounded-query", a.simulateBoundedQuery)
 	mux.HandleFunc("GET /api/v1/simulate/poor-query-plan", a.simulatePoorQueryPlan)
 	mux.HandleFunc("GET /api/v1/simulate/parameter-sensitive-plan", a.simulateParameterSensitivePlan)
+	mux.HandleFunc("GET /api/v1/simulate/pool-exhaustion", a.simulatePoolExhaustion)
 	mux.HandleFunc("POST /api/v1/tasks", a.createTask)
 	mux.HandleFunc("GET /api/v1/tasks", a.listTasks)
 	mux.HandleFunc("GET /api/v1/tasks/{id}", a.getTask)
@@ -633,6 +634,27 @@ func (a *API) simulateParameterSensitivePlan(w http.ResponseWriter, r *http.Requ
 		"matching_rows", result.MatchingRows,
 	)
 	writeJSON(w, http.StatusOK, result)
+}
+func (a *API) simulatePoolExhaustion(w http.ResponseWriter, r *http.Request) {
+	const operation = "pool_exhaustion_simulation"
+	const holdSeconds = 5.0
+
+	start := time.Now()
+	a.dbQueries.WithLabelValues(operation).Inc()
+	var result int
+	err := a.db.QueryRow(r.Context(), `SELECT 1 FROM pg_sleep($1)`, holdSeconds).Scan(&result)
+	duration := time.Since(start)
+	a.dbQueryDuration.WithLabelValues(operation).Observe(duration.Seconds())
+	if err != nil {
+		a.internalError(w, err)
+		return
+	}
+
+	a.logger.Info("database query completed",
+		"operation", operation,
+		"duration_ms", float64(duration)/float64(time.Millisecond),
+	)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "completed"})
 }
 func (a *API) simulateIncorrectIndex(w http.ResponseWriter, r *http.Request) {
 	const tenantID = 7
