@@ -48,6 +48,7 @@ curl -i http://localhost:8080/api/v1/simulate/poor-query-plan
 curl -i 'http://localhost:8080/api/v1/simulate/parameter-sensitive-plan?tenant_id=1'
 curl -i http://localhost:8080/api/v1/simulate/pool-exhaustion
 curl -i http://localhost:8080/api/v1/simulate/connection-leak
+curl -i http://localhost:8080/api/v1/simulate/stale-connection
 
 curl -i -X POST http://localhost:8080/api/v1/tasks \
   -H 'Content-Type: application/json' \
@@ -118,5 +119,6 @@ This is a learning baseline, not a production deployment template. Before exposi
 19. Use the too-many-connections exercise to compare combined API pool demand with a constrained PostgreSQL connection limit. Follow [docs/too-many-connections.md](./docs/too-many-connections.md).
 20. Use the idle-connections exercise to distinguish reusable idle pool connections from leaks and excess capacity. Follow [docs/idle-connections.md](./docs/idle-connections.md).
 21. Use the connection-storm exercise to observe connection creation during a synchronized API scale-up/restart. Follow [docs/connection-storms.md](./docs/connection-storms.md).
-22. Trigger invalid requests and compare 4xx and 5xx rates.
-23. Restart the API and inspect Prometheus scrape health and Grafana gaps.
+22. Use the stale-connections exercise to terminate local idle API sessions and observe pool recovery on reuse. Follow [docs/stale-connections.md](./docs/stale-connections.md).
+23. Trigger invalid requests and compare 4xx and 5xx rates.
+24. Restart the API and inspect Prometheus scrape health and Grafana gaps.
