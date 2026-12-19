@@ -45,6 +45,7 @@ curl -i http://localhost:8080/api/v1/simulate/excessive-aggregation
 curl -i http://localhost:8080/api/v1/simulate/unbounded-query
 curl -i http://localhost:8080/api/v1/simulate/bounded-query
 curl -i http://localhost:8080/api/v1/simulate/poor-query-plan
+curl -i 'http://localhost:8080/api/v1/simulate/parameter-sensitive-plan?tenant_id=1'
 
 curl -i -X POST http://localhost:8080/api/v1/tasks \
   -H 'Content-Type: application/json' \
@@ -109,5 +110,6 @@ This is a learning baseline, not a production deployment template. Before exposi
 13. Use the excessive-aggregation exercise to inspect high-cardinality grouping, memory use, and temporary I/O. Follow [docs/excessive-aggregation.md](./docs/excessive-aggregation.md).
 14. Use the unbounded-query exercise to compare returning the entire dataset with a bounded page. Follow [docs/unbounded-queries.md](./docs/unbounded-queries.md).
 15. Use the poor-query-plan exercise to compare a plan before and after refreshing statistics on skewed data. Follow [docs/poor-query-plans.md](./docs/poor-query-plans.md).
-16. Trigger invalid requests and compare 4xx and 5xx rates.
-17. Restart the API and inspect Prometheus scrape health and Grafana gaps.
+16. Use the parameter-sensitive-plan exercise to compare custom and generic plans for hot and rare parameter values. Follow [docs/parameter-sensitive-plans.md](./docs/parameter-sensitive-plans.md).
+17. Trigger invalid requests and compare 4xx and 5xx rates.
+18. Restart the API and inspect Prometheus scrape health and Grafana gaps.

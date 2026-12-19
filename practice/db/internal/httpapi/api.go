@@ -99,6 +99,11 @@ type poorQueryPlanSummary struct {
 	MatchingRows     int64 `json:"matching_rows"`
 	TotalAmountCents int64 `json:"total_amount_cents"`
 }
+type parameterSensitivePlanResult struct {
+	TenantID         int   `json:"tenant_id"`
+	MatchingRows     int64 `json:"matching_rows"`
+	TotalAmountCents int64 `json:"total_amount_cents"`
+}
 
 func New(db *pgxpool.Pool, reg *prometheus.Registry, logger *slog.Logger) http.Handler {
 	a := &API{
@@ -145,6 +150,7 @@ func New(db *pgxpool.Pool, reg *prometheus.Registry, logger *slog.Logger) http.H
 	mux.HandleFunc("GET /api/v1/simulate/unbounded-query", a.simulateUnboundedQuery)
 	mux.HandleFunc("GET /api/v1/simulate/bounded-query", a.simulateBoundedQuery)
 	mux.HandleFunc("GET /api/v1/simulate/poor-query-plan", a.simulatePoorQueryPlan)
+	mux.HandleFunc("GET /api/v1/simulate/parameter-sensitive-plan", a.simulateParameterSensitivePlan)
 	mux.HandleFunc("POST /api/v1/tasks", a.createTask)
 	mux.HandleFunc("GET /api/v1/tasks", a.listTasks)
 	mux.HandleFunc("GET /api/v1/tasks/{id}", a.getTask)
@@ -593,6 +599,40 @@ func (a *API) simulatePoorQueryPlan(w http.ResponseWriter, r *http.Request) {
 		"matching_rows", summary.MatchingRows,
 	)
 	writeJSON(w, http.StatusOK, summary)
+}
+func (a *API) simulateParameterSensitivePlan(w http.ResponseWriter, r *http.Request) {
+	const operation = "parameter_sensitive_plan_simulation"
+	const maxTenantID = 60001
+
+	tenantID, err := strconv.Atoi(r.URL.Query().Get("tenant_id"))
+	if err != nil || tenantID < 1 || tenantID > maxTenantID {
+		writeError(w, http.StatusBadRequest, "tenant_id must be an integer between 1 and 60001")
+		return
+	}
+
+	start := time.Now()
+	var result parameterSensitivePlanResult
+	result.TenantID = tenantID
+	err = a.db.QueryRow(r.Context(), `
+		SELECT COUNT(*), SUM(amount_cents)
+		FROM parameter_sensitive_lab_events
+		WHERE tenant_id = $1
+	`, tenantID).Scan(&result.MatchingRows, &result.TotalAmountCents)
+	a.dbQueries.WithLabelValues(operation).Inc()
+	duration := time.Since(start)
+	a.dbQueryDuration.WithLabelValues(operation).Observe(duration.Seconds())
+	if err != nil {
+		a.internalError(w, err)
+		return
+	}
+
+	a.logger.Info("database query completed",
+		"operation", operation,
+		"duration_ms", float64(duration)/float64(time.Millisecond),
+		"tenant_id", tenantID,
+		"matching_rows", result.MatchingRows,
+	)
+	writeJSON(w, http.StatusOK, result)
 }
 func (a *API) simulateIncorrectIndex(w http.ResponseWriter, r *http.Request) {
 	const tenantID = 7
