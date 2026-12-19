@@ -127,5 +127,6 @@ This is a learning baseline, not a production deployment template. Before exposi
 25. Use the connection-timeout exercise to trigger a one-second pool-acquisition timeout under controlled load. Follow [docs/connection-timeouts.md](./docs/connection-timeouts.md).
 26. Use the long-running-transaction exercise to observe a held row lock, `idle in transaction`, and occupied pool connections. Follow [docs/long-running-transactions.md](./docs/long-running-transactions.md).
 27. Use the database-failover exercise to observe API behavior during database unavailability and pool recovery after the database returns. Follow [docs/database-failover.md](./docs/database-failover.md).
-28. Trigger invalid requests and compare 4xx and 5xx rates.
-29. Restart the API and inspect Prometheus scrape health and Grafana gaps.
+28. Use the pool-starvation exercise to observe a few long transactions delaying short database requests. Follow [docs/pool-starvation.md](./docs/pool-starvation.md).
+29. Trigger invalid requests and compare 4xx and 5xx rates.
+30. Restart the API and inspect Prometheus scrape health and Grafana gaps.
