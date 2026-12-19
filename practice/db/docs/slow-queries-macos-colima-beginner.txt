@@ -1,0 +1,514 @@
+SLOW-QUERY LAB: macOS WITH COLIMA, BEGINNER WALKTHROUGH
+=======================================================
+
+This guide walks through the local Go/PostgreSQL lab using macOS, Terminal,
+Colima, Docker Compose, and the Prometheus web page. It is for local learning
+only. Do not point the load test at a production service.
+
+The goal is to collect evidence, not to change the database or "fix" anything.
+
+
+0. What you will do
+-------------------
+
+You will:
+  1. Check that the repository, Colima, Docker CLI, and Node.js are ready.
+  2. Start the lab containers.
+  3. Check that the API and Prometheus are reachable.
+  4. Send a small test request.
+  5. Run a controlled 2-minute load test.
+  6. Look at request rate, latency, errors, and database-call time.
+  7. Stop the containers without deleting the database volume.
+
+You do not need to understand every Prometheus feature to do this lab.
+Prometheus query examples below use Table mode first. You can use Graph mode
+later to see trends.
+
+
+1. Prepare macOS and Colima
+---------------------------
+
+You need:
+  - The repository open in VS Code.
+  - Colima installed.
+  - Docker CLI and the Docker Compose plugin installed.
+  - Node.js and npm installed, to run the autocannon load test.
+
+If needed, install Colima, Docker CLI/Compose, and Node.js LTS using your
+usual trusted installation method. After installing, open a new Terminal.
+
+In VS Code, choose Terminal > New Terminal. The commands below work in the
+default macOS shell (zsh) and in Terminal.app.
+
+First check that the terminal is at the repository root (the folder
+containing README.md):
+
+  pwd
+  test -f practice/db/docker-compose.yml && echo "Repository root OK"
+
+Then check the required tools:
+
+  colima status
+  docker --version
+  docker compose version
+  docker context show
+  node --version
+  npm --version
+
+Expected:
+  - The repository check prints "Repository root OK".
+  - Colima reports that its VM is running. If it is stopped, start it:
+
+      colima start
+
+  - Docker and Docker Compose print version numbers.
+  - Node and npm print version numbers.
+  - The Docker context should be "colima".
+
+If "docker context show" does not print "colima", list contexts:
+
+  docker context ls
+
+If a "colima" context is listed, switch to it:
+
+  docker context use colima
+
+This changes which Docker engine the Docker CLI controls. Make sure Colima
+is the engine you intend to use before starting containers.
+
+If the repository check fails, use VS Code's File > Open Folder to open the
+repository root, then open a new terminal from VS Code.
+
+
+2. Start the lab
+----------------
+
+From the repository root, run:
+
+  docker compose -f practice/db/docker-compose.yml up -d --build
+
+The first run may take a few minutes while Docker downloads images and builds
+the API. Check container status:
+
+  docker compose -f practice/db/docker-compose.yml ps
+
+Wait until PostgreSQL is healthy and the services are running. If something
+does not start, inspect recent logs:
+
+  docker compose -f practice/db/docker-compose.yml logs --tail 50
+
+Do not run "docker compose down -v" as a troubleshooting shortcut. The "-v"
+option deletes the lab's saved database and monitoring data.
+
+
+3. Check the API and Prometheus
+-------------------------------
+
+Open these addresses in a browser:
+
+  API health:         http://localhost:8080/health
+  API readiness:      http://localhost:8080/ready
+  Prometheus:         http://localhost:9090
+  Prometheus targets: http://localhost:9090/targets
+  Grafana:            http://localhost:3000
+
+The health endpoint should return JSON saying "ok". Readiness should return
+JSON saying the database is ready.
+
+On the Prometheus targets page, find the go-api job. It should have two
+targets, api-1:8080 and api-2:8080, with state UP. Wait a few seconds after
+starting the containers if the targets have not been scraped yet.
+
+Grafana is optional for this first exercise. If you open it, the lab's local
+default login is admin / admin.
+
+In Terminal, you can also check an endpoint with curl:
+
+  curl -i http://localhost:8080/health
+  curl -i http://localhost:8080/ready
+
+
+4. Open the Prometheus query page
+---------------------------------
+
+Open:
+
+  http://localhost:9090/query
+
+The page has a query box, an Execute button, and Table / Graph choices.
+
+For now:
+  1. Paste a PromQL query into the query box.
+  2. Click Execute.
+  3. Read the result in Table mode.
+
+IMPORTANT TIME NOTE:
+  - In a query like rate(metric[1m]), "[1m]" means calculate the rate from
+    the latest one minute of metric samples.
+  - Table mode evaluates that query now. You do not need to set a separate
+    time picker to run the queries in this guide.
+  - Graph mode plots values over a larger display range. Its range control
+    changes how far back the graph displays; it does not replace "[1m]" or
+    "[5m]" inside a query.
+  - To compare two metrics, use the same bracket window in both queries and
+    run them close together while the load test is active.
+
+Try this simple query and click Execute:
+
+  up
+
+You should see values of 1 for healthy scrape targets. If you see 0 for an
+API target, go back to /targets and check that target and its logs.
+
+
+5. Make one request and establish a baseline
+--------------------------------------------
+
+In Terminal, send one slow-query request and measure total client time:
+
+  curl -sS -o /dev/null -w 'status=%{http_code} total=%{time_total}s\n' http://localhost:8080/api/v1/simulate/slow-query
+
+Write down the status and total time. The request should normally return
+status 200. This is one request, not the load test.
+
+Send a few lightweight health requests so the health route appears in the
+metrics:
+
+  for i in 1 2 3 4 5; do curl -sS http://localhost:8080/health >/dev/null; done
+
+Back in Prometheus, paste this query and click Execute:
+
+  sum by (instance, route) (rate(http_requests_total[1m]))
+
+This shows completed requests per second, grouped by API instance and route.
+The route labels include the HTTP method, for example:
+
+  GET /api/v1/simulate/slow-query
+  GET /health
+
+If the Table has no result for a route, it may simply have had no requests
+in the last minute. Send that route a request and run the query again.
+
+
+6. Run the controlled load test
+-------------------------------
+
+Keep Docker running. In Terminal, record the start time:
+
+  date '+%Y-%m-%d %H:%M:%S %Z'
+
+Run the documented 2-minute test:
+
+  npx --yes autocannon -d 120 -c 20 http://localhost:8080/api/v1/simulate/slow-query
+
+Meaning:
+  - "-d 120" runs for 120 seconds (2 minutes).
+  - "-c 20" uses 20 concurrent connections.
+  - The URL is the slow-query endpoint through Nginx.
+
+The first npx run may download autocannon. Keep this Terminal window open
+while it runs. In a browser, use the Prometheus query page in the next steps
+while the test is active.
+
+If your computer becomes very slow, press Ctrl+C in the terminal running
+autocannon to stop it. For a gentler first run, use "-c 5" instead of "-c 20"
+and record that you used 5 connections.
+
+When autocannon finishes, save or write down its summary, especially:
+  - latency percentiles (p50, p90, p95, p99, if shown)
+  - average latency
+  - requests per second / throughput
+  - total requests and errors
+
+Record the end time:
+
+  date '+%Y-%m-%d %H:%M:%S %Z'
+
+
+7. Compare request rate and errors
+----------------------------------
+
+While the load is active, or immediately after, use this request-rate query:
+
+  sum by (instance, route) (
+    rate(http_requests_total{
+      route=~"GET /api/v1/simulate/slow-query|GET /health"
+    }[1m])
+  )
+
+This is a one-minute rolling rate of requests completed by each API instance.
+Both instances showing the slow-query route means both handled requests.
+A zero health rate for an instance means no health requests completed there
+in that minute; it does not by itself mean the instance is unhealthy.
+
+Check 5xx responses with:
+
+  sum by (instance, route) (
+    rate(http_requests_total{
+      status=~"5..",
+      route="GET /api/v1/simulate/slow-query"
+    }[1m])
+  )
+
+If this query has no result, Prometheus may have no 5xx series for that route
+and window. Check autocannon's errors and response summary too. This lab does
+not have a dedicated timeout metric.
+
+
+8. Compare request latency with database-call latency
+-----------------------------------------------------
+
+First run the whole-request p95 query:
+
+  histogram_quantile(
+    0.95,
+    sum by (instance, le) (
+      rate(http_request_duration_seconds_bucket{
+        route="GET /api/v1/simulate/slow-query"
+      }[1m])
+    )
+  )
+
+Then run the database-call p95 query:
+
+  histogram_quantile(
+    0.95,
+    sum by (instance, le) (
+      rate(db_query_duration_seconds_bucket{
+        operation="slow_query_simulation"
+      }[1m])
+    )
+  )
+
+Both results are in seconds. Compare api-1 with api-1 and api-2 with api-2.
+The queries use the same one-minute window. Run them close together while
+traffic is steady.
+
+IMPORTANT: p95 from a histogram is an estimate, not a recorded request time.
+The default buckets have boundaries at 5 and 10 seconds, with no boundary
+between them. When most observations fall between 5 and 10 seconds,
+histogram_quantile may report a value near 10 even if the actual timings are
+clustered much closer to 5. Use autocannon's latency summary for the load
+test's client-side percentiles. To compare average time inside the API and
+inside the database call, use the _sum and _count queries below.
+
+Whole-request average duration, in seconds:
+
+  sum by (instance) (
+    rate(http_request_duration_seconds_sum{
+      route="GET /api/v1/simulate/slow-query"
+    }[1m])
+  )
+  /
+  sum by (instance) (
+    rate(http_request_duration_seconds_count{
+      route="GET /api/v1/simulate/slow-query"
+    }[1m])
+  )
+
+Database-call average duration, in seconds:
+
+  sum by (instance) (
+    rate(db_query_duration_seconds_sum{
+      operation="slow_query_simulation"
+    }[1m])
+  )
+  /
+  sum by (instance) (
+    rate(db_query_duration_seconds_count{
+      operation="slow_query_simulation"
+    }[1m])
+  )
+
+Compare the two averages for each instance using the same time window. A
+similar database-call average and whole-request average suggests much of the
+handler time is spent in the measured database call. A noticeably larger
+whole-request average suggests time outside that call. Treat this as
+evidence, not proof; do not subtract p95 estimates to calculate overhead.
+
+The following queries compare the share of observations above 10 seconds.
+They are useful when the p95 estimate reaches the histogram's upper bucket.
+
+Whole-request fraction above 10 seconds:
+
+  (
+    sum by (instance) (
+      rate(http_request_duration_seconds_bucket{
+        route="GET /api/v1/simulate/slow-query", le="+Inf"
+      }[1m])
+    )
+    -
+    sum by (instance) (
+      rate(http_request_duration_seconds_bucket{
+        route="GET /api/v1/simulate/slow-query", le="10"
+      }[1m])
+    )
+  )
+  /
+  sum by (instance) (
+    rate(http_request_duration_seconds_bucket{
+      route="GET /api/v1/simulate/slow-query", le="+Inf"
+    }[1m])
+  )
+
+Database-call fraction above 10 seconds:
+
+  (
+    sum by (instance) (
+      rate(db_query_duration_seconds_bucket{
+        operation="slow_query_simulation", le="+Inf"
+      }[1m])
+    )
+    -
+    sum by (instance) (
+      rate(db_query_duration_seconds_bucket{
+        operation="slow_query_simulation", le="10"
+      }[1m])
+    )
+  )
+  /
+  sum by (instance) (
+    rate(db_query_duration_seconds_bucket{
+      operation="slow_query_simulation", le="+Inf"
+    }[1m])
+  )
+
+These fraction results are decimals:
+  0.16 means 16 percent
+  0.50 means 50 percent
+
+Compare the values for the same instance and the same time window. A database
+call is inside the HTTP handler, so for the same set of requests its duration
+cannot exceed the total handler duration. If the DB fraction appears much
+higher than the request fraction, rerun both while the load is steady and
+make sure you used the exact queries above and the same "[1m]" window.
+
+The database-call timer starts before pgx QueryRow. It therefore includes
+waiting to acquire a pool connection as well as the database call and result
+scan. These metrics are clues; they are not a complete diagnosis.
+
+
+9. Check pool pressure
+----------------------
+
+If the load is currently running, check current pool utilization:
+
+  db_pool_acquired_connections / db_pool_max_connections
+
+If the load has stopped, check the peak utilization over the last 10 minutes:
+
+  max_over_time(db_pool_acquired_connections[10m])
+  /
+  db_pool_max_connections
+
+The result is a fraction per API instance. For example, 0.8 means 80 percent
+of that instance's configured pool connections were acquired (at the current
+instant or at the peak in the last 10 minutes). Look for values near 1 while
+latency is high. These are per-process pools, one for each API instance.
+
+
+10. Optional PostgreSQL inspection
+----------------------------------
+
+To observe PostgreSQL CPU and memory during load, use two Terminal windows:
+
+  1. In Terminal 1, run:
+
+       docker stats
+
+     Find the postgres container in the NAME column and watch its CPU % and
+     memory use while the test runs. Stop the live display with Ctrl+C.
+
+  2. In Terminal 2, run a controlled load test:
+
+       npx --yes autocannon -d 60 -c 20 http://localhost:8080/api/v1/simulate/slow-query
+
+A docker stats snapshot taken after the test will show current idle resource
+use, not the peak during the test.
+
+Interpret the columns carefully:
+  - CPU % can exceed 100. Roughly, 100% is one CPU core fully used; 194% is
+    about two core-equivalents of work at that sample.
+  - MEM USAGE / LIMIT shows current memory against the displayed limit. A low
+    MEM % makes memory pressure less likely at that moment.
+  - BLOCK I/O is accumulated read/write I/O, not an instantaneous throughput
+    rate. A large total alone does not prove a disk bottleneck.
+
+The main request-vs-database comparison does not require opening psql. When
+you are ready for the next investigation step, open a second Terminal window
+at the repository root and run:
+
+  docker compose -f practice/db/docker-compose.yml exec postgres psql -U app -d tasks
+
+At the "tasks=#" psql prompt, check whether pg_stat_statements is available:
+
+  SHOW shared_preload_libraries;
+  CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+
+Then inspect active statements during load:
+
+  SELECT pid, now() - query_start AS query_age, wait_event_type, wait_event,
+         state, left(query, 160) AS query
+  FROM pg_stat_activity
+  WHERE datname = current_database()
+    AND state <> 'idle'
+  ORDER BY query_start;
+
+Interpret the output:
+  - Look for the generate_series query. query_age is how long that SQL
+    statement has been running, not the full HTTP request duration.
+  - The diagnostic SELECT itself may also appear with state "active" and a
+    near-zero query_age; ignore that row.
+  - A blank wait_event_type means PostgreSQL was not reporting a wait for
+    that backend at that instant. Combined with high PostgreSQL CPU, this
+    supports active CPU work; it is not proof by itself.
+  - Values such as "Lock" or "IO" in wait_event_type point to a wait that
+    needs separate investigation.
+
+Inspect accumulated query statistics after requests complete:
+
+  SELECT queryid, calls, round(total_exec_time::numeric, 1) AS total_ms,
+         round(mean_exec_time::numeric, 1) AS mean_ms, rows,
+         shared_blks_hit, shared_blks_read, left(query, 160) AS query
+  FROM pg_stat_statements
+  ORDER BY total_exec_time DESC
+  LIMIT 10;
+
+Exit psql with:
+
+  \q
+
+pg_stat_statements values are cumulative since the last reset or server
+start. To reason about a test, compare values before and after the same
+known interval; do not treat lifetime totals as a per-second rate.
+
+
+11. Stop the lab safely
+-----------------------
+
+When finished, stop the load test first. Then, from the repository root,
+stop the containers:
+
+  docker compose -f practice/db/docker-compose.yml down
+
+This stops and removes the containers but keeps the named data volumes.
+Do not add "-v" unless you intentionally want to permanently delete the
+local PostgreSQL, Prometheus, and Grafana data.
+
+
+12. What to write down
+---------------------
+
+Record:
+  - Load-test start and end times.
+  - Concurrency used (5 or 20) and test duration.
+  - Autocannon latency percentiles and requests per second.
+  - Request rate and latency by api-1 / api-2.
+  - Whether 5xx errors or timeouts appeared.
+  - Whole-request versus DB-call fraction above 10 seconds.
+  - Pool utilization.
+  - Any PostgreSQL waits, query statistics, or resource pressure.
+  - Your leading explanation and what evidence would confirm or disprove it.
+
+Do not change SQL, indexes, pool settings, or deployment during this baseline
+exercise. The objective is to learn to gather and compare evidence first.
