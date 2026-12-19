@@ -156,6 +156,7 @@ func New(db *pgxpool.Pool, reg *prometheus.Registry, logger *slog.Logger) http.H
 	mux.HandleFunc("GET /api/v1/simulate/connection-leak", a.simulateConnectionLeak)
 	mux.HandleFunc("GET /api/v1/simulate/stale-connection", a.simulateStaleConnection)
 	mux.HandleFunc("GET /api/v1/simulate/connection-timeout", a.simulateConnectionTimeout)
+	mux.HandleFunc("GET /api/v1/simulate/long-transaction", a.simulateLongTransaction)
 	mux.HandleFunc("POST /api/v1/tasks", a.createTask)
 	mux.HandleFunc("GET /api/v1/tasks", a.listTasks)
 	mux.HandleFunc("GET /api/v1/tasks/{id}", a.getTask)
@@ -753,6 +754,66 @@ func (a *API) simulateConnectionTimeout(w http.ResponseWriter, r *http.Request) 
 		"duration_ms", float64(duration)/float64(time.Millisecond),
 	)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "completed"})
+}
+func (a *API) simulateLongTransaction(w http.ResponseWriter, r *http.Request) {
+	const operation = "long_transaction_simulation"
+	const holdDuration = 10 * time.Second
+
+	start := time.Now()
+	tx, err := a.db.Begin(r.Context())
+	if err != nil {
+		a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+	defer func() {
+		rollbackCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if err := tx.Rollback(rollbackCtx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
+			a.logger.Error("transaction rollback failed", "operation", operation, "error", err)
+		}
+	}()
+
+	var guardID int
+	if err := tx.QueryRow(r.Context(), `
+		SELECT id
+		FROM long_transaction_lab_guard
+		WHERE id = 1
+		FOR UPDATE
+	`).Scan(&guardID); err != nil {
+		a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+	a.dbQueries.WithLabelValues(operation).Inc()
+
+	timer := time.NewTimer(holdDuration)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-r.Context().Done():
+		a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+		writeError(w, http.StatusRequestTimeout, "long transaction canceled")
+		return
+	}
+
+	if err := tx.Commit(r.Context()); err != nil {
+		a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+
+	duration := time.Since(start)
+	a.dbQueryDuration.WithLabelValues(operation).Observe(duration.Seconds())
+	a.logger.Info("long transaction completed",
+		"operation", operation,
+		"duration_ms", float64(duration)/float64(time.Millisecond),
+		"guard_id", guardID,
+	)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":           "completed",
+		"held_for_seconds": holdDuration.Seconds(),
+	})
 }
 func (a *API) simulateIncorrectIndex(w http.ResponseWriter, r *http.Request) {
 	const tenantID = 7

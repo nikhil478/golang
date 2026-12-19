@@ -50,6 +50,7 @@ curl -i http://localhost:8080/api/v1/simulate/pool-exhaustion
 curl -i http://localhost:8080/api/v1/simulate/connection-leak
 curl -i http://localhost:8080/api/v1/simulate/stale-connection
 curl -i http://localhost:8080/api/v1/simulate/connection-timeout
+curl -i http://localhost:8080/api/v1/simulate/long-transaction
 
 curl -i -X POST http://localhost:8080/api/v1/tasks \
   -H 'Content-Type: application/json' \
@@ -122,5 +123,6 @@ This is a learning baseline, not a production deployment template. Before exposi
 21. Use the connection-storm exercise to observe connection creation during a synchronized API scale-up/restart. Follow [docs/connection-storms.md](./docs/connection-storms.md).
 22. Use the stale-connections exercise to terminate local idle API sessions and observe pool recovery on reuse. Follow [docs/stale-connections.md](./docs/stale-connections.md).
 23. Use the connection-timeout exercise to trigger a one-second pool-acquisition timeout under controlled load. Follow [docs/connection-timeouts.md](./docs/connection-timeouts.md).
-24. Trigger invalid requests and compare 4xx and 5xx rates.
-25. Restart the API and inspect Prometheus scrape health and Grafana gaps.
+24. Use the long-running-transaction exercise to observe a held row lock, `idle in transaction`, and occupied pool connections. Follow [docs/long-running-transactions.md](./docs/long-running-transactions.md).
+25. Trigger invalid requests and compare 4xx and 5xx rates.
+26. Restart the API and inspect Prometheus scrape health and Grafana gaps.
