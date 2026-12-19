@@ -36,6 +36,7 @@ curl -i http://localhost:8080/api/v1/simulate/n-plus-one
 curl -i http://localhost:8080/api/v1/simulate/n-plus-one-fixed
 curl -i http://localhost:8080/api/v1/simulate/expensive-join
 curl -i http://localhost:8080/api/v1/simulate/expensive-join-fixed
+curl -i http://localhost:8080/api/v1/simulate/full-table-scan
 
 curl -i -X POST http://localhost:8080/api/v1/tasks \
   -H 'Content-Type: application/json' \
@@ -93,5 +94,6 @@ This is a learning baseline, not a production deployment template. Before exposi
 6. Use the index-bloat exercise to create sparse pages in a dedicated B-tree index, compare its size and query buffers, then rebuild it with `REINDEX`. Follow [docs/index-bloat.md](./docs/index-bloat.md).
 7. Use the N+1 exercise to compare 51 database round trips with one join query. Follow [docs/n-plus-one.md](./docs/n-plus-one.md).
 8. Use the expensive-JOIN exercise to examine broad materialization and filter placement across joined tables. Follow [docs/expensive-joins.md](./docs/expensive-joins.md).
-9. Trigger invalid requests and compare 4xx and 5xx rates.
-10. Restart the API and inspect Prometheus scrape health and Grafana gaps.
+9. Use the full-table-scan exercise to investigate an aggregate that legitimately reads every row, and distinguish it from a selective query missing an index. Follow [docs/full-table-scans.md](./docs/full-table-scans.md).
+10. Trigger invalid requests and compare 4xx and 5xx rates.
+11. Restart the API and inspect Prometheus scrape health and Grafana gaps.

@@ -66,6 +66,10 @@ type salesProduct struct {
 	ProductName  string `json:"product_name"`
 	RevenueCents int64  `json:"revenue_cents"`
 }
+type fullScanStatusCount struct {
+	Status  string `json:"status"`
+	Records int64  `json:"records"`
+}
 
 func New(db *pgxpool.Pool, reg *prometheus.Registry, logger *slog.Logger) http.Handler {
 	a := &API{
@@ -103,6 +107,7 @@ func New(db *pgxpool.Pool, reg *prometheus.Registry, logger *slog.Logger) http.H
 	mux.HandleFunc("GET /api/v1/simulate/n-plus-one-fixed", a.simulateNPlusOneFixed)
 	mux.HandleFunc("GET /api/v1/simulate/expensive-join", a.simulateExpensiveJoin)
 	mux.HandleFunc("GET /api/v1/simulate/expensive-join-fixed", a.simulateExpensiveJoinFixed)
+	mux.HandleFunc("GET /api/v1/simulate/full-table-scan", a.simulateFullTableScan)
 	mux.HandleFunc("POST /api/v1/tasks", a.createTask)
 	mux.HandleFunc("GET /api/v1/tasks", a.listTasks)
 	mux.HandleFunc("GET /api/v1/tasks/{id}", a.getTask)
@@ -198,6 +203,49 @@ func (a *API) simulateMissingIndex(w http.ResponseWriter, r *http.Request) {
 		"severity", severity,
 	)
 	writeJSON(w, http.StatusOK, events)
+}
+func (a *API) simulateFullTableScan(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	rows, err := a.db.Query(r.Context(), `
+		SELECT status, COUNT(*)
+		FROM full_scan_lab_records
+		GROUP BY status
+		ORDER BY status
+	`)
+	if err != nil {
+		a.dbQueryDuration.WithLabelValues("full_table_scan_simulation").Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+	defer rows.Close()
+
+	counts := make([]fullScanStatusCount, 0, 4)
+	var totalRecords int64
+	for rows.Next() {
+		var count fullScanStatusCount
+		if err := rows.Scan(&count.Status, &count.Records); err != nil {
+			a.dbQueryDuration.WithLabelValues("full_table_scan_simulation").Observe(time.Since(start).Seconds())
+			a.internalError(w, err)
+			return
+		}
+		totalRecords += count.Records
+		counts = append(counts, count)
+	}
+	if err := rows.Err(); err != nil {
+		a.dbQueryDuration.WithLabelValues("full_table_scan_simulation").Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+
+	duration := time.Since(start)
+	a.dbQueryDuration.WithLabelValues("full_table_scan_simulation").Observe(duration.Seconds())
+	a.logger.Info("database query completed",
+		"operation", "full_table_scan_simulation",
+		"duration_ms", float64(duration)/float64(time.Millisecond),
+		"groups", len(counts),
+		"records_aggregated", totalRecords,
+	)
+	writeJSON(w, http.StatusOK, counts)
 }
 func (a *API) simulateIncorrectIndex(w http.ResponseWriter, r *http.Request) {
 	const tenantID = 7
