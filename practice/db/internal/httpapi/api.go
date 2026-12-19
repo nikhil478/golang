@@ -74,6 +74,11 @@ type paginationLabRecord struct {
 	ID      int64  `json:"id"`
 	Payload string `json:"payload"`
 }
+type sortLabRecord struct {
+	ID      int64  `json:"id"`
+	SortKey int64  `json:"sort_key"`
+	Payload string `json:"payload"`
+}
 
 func New(db *pgxpool.Pool, reg *prometheus.Registry, logger *slog.Logger) http.Handler {
 	a := &API{
@@ -114,6 +119,7 @@ func New(db *pgxpool.Pool, reg *prometheus.Registry, logger *slog.Logger) http.H
 	mux.HandleFunc("GET /api/v1/simulate/full-table-scan", a.simulateFullTableScan)
 	mux.HandleFunc("GET /api/v1/simulate/inefficient-pagination", a.simulateInefficientPagination)
 	mux.HandleFunc("GET /api/v1/simulate/keyset-pagination", a.simulateKeysetPagination)
+	mux.HandleFunc("GET /api/v1/simulate/sorting-without-index", a.simulateSortingWithoutIndex)
 	mux.HandleFunc("POST /api/v1/tasks", a.createTask)
 	mux.HandleFunc("GET /api/v1/tasks", a.listTasks)
 	mux.HandleFunc("GET /api/v1/tasks/{id}", a.getTask)
@@ -326,6 +332,53 @@ func (a *API) simulatePagination(w http.ResponseWriter, r *http.Request, useKeys
 		"duration_ms", float64(duration)/float64(time.Millisecond),
 		"rows", len(records),
 		positionParam, position,
+	)
+	writeJSON(w, http.StatusOK, records)
+}
+func (a *API) simulateSortingWithoutIndex(w http.ResponseWriter, r *http.Request) {
+	const sortGroup = 3
+	const pageSize = 50
+	const operation = "sorting_without_index_simulation"
+
+	start := time.Now()
+	rows, err := a.db.Query(r.Context(), `
+		SELECT id, sort_key, payload
+		FROM sorting_lab_records
+		WHERE sort_group = $1
+		ORDER BY sort_key DESC, id DESC
+		LIMIT $2
+	`, sortGroup, pageSize)
+	a.dbQueries.WithLabelValues(operation).Inc()
+	if err != nil {
+		a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+	defer rows.Close()
+
+	records := make([]sortLabRecord, 0, pageSize)
+	for rows.Next() {
+		var record sortLabRecord
+		if err := rows.Scan(&record.ID, &record.SortKey, &record.Payload); err != nil {
+			a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+			a.internalError(w, err)
+			return
+		}
+		records = append(records, record)
+	}
+	if err := rows.Err(); err != nil {
+		a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+
+	duration := time.Since(start)
+	a.dbQueryDuration.WithLabelValues(operation).Observe(duration.Seconds())
+	a.logger.Info("database query completed",
+		"operation", operation,
+		"duration_ms", float64(duration)/float64(time.Millisecond),
+		"rows", len(records),
+		"sort_group", sortGroup,
 	)
 	writeJSON(w, http.StatusOK, records)
 }

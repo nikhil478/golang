@@ -29,6 +29,7 @@ services:
       - ./migrations/008_create_expensive_join_lab.sql:/docker-entrypoint-initdb.d/008_create_expensive_join_lab.sql:ro
       - ./migrations/009_create_full_table_scan_lab.sql:/docker-entrypoint-initdb.d/009_create_full_table_scan_lab.sql:ro
       - ./migrations/010_create_pagination_lab.sql:/docker-entrypoint-initdb.d/010_create_pagination_lab.sql:ro
+      - ./migrations/011_create_sort_lab.sql:/docker-entrypoint-initdb.d/011_create_sort_lab.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U app -d tasks"]
       interval: 5s

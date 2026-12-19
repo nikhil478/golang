@@ -39,6 +39,7 @@ curl -i http://localhost:8080/api/v1/simulate/expensive-join-fixed
 curl -i http://localhost:8080/api/v1/simulate/full-table-scan
 curl -i http://localhost:8080/api/v1/simulate/inefficient-pagination
 curl -i http://localhost:8080/api/v1/simulate/keyset-pagination
+curl -i http://localhost:8080/api/v1/simulate/sorting-without-index
 
 curl -i -X POST http://localhost:8080/api/v1/tasks \
   -H 'Content-Type: application/json' \
@@ -98,5 +99,6 @@ This is a learning baseline, not a production deployment template. Before exposi
 8. Use the expensive-JOIN exercise to examine broad materialization and filter placement across joined tables. Follow [docs/expensive-joins.md](./docs/expensive-joins.md).
 9. Use the full-table-scan exercise to investigate an aggregate that legitimately reads every row, and distinguish it from a selective query missing an index. Follow [docs/full-table-scans.md](./docs/full-table-scans.md).
 10. Use the pagination exercise to compare deep `OFFSET` pagination with keyset pagination. Follow [docs/inefficient-pagination.md](./docs/inefficient-pagination.md).
-11. Trigger invalid requests and compare 4xx and 5xx rates.
-12. Restart the API and inspect Prometheus scrape health and Grafana gaps.
+11. Use the sorting exercise to compare a sort without a supporting index against an indexed plan. Follow [docs/sorting-without-index.md](./docs/sorting-without-index.md).
+12. Trigger invalid requests and compare 4xx and 5xx rates.
+13. Restart the API and inspect Prometheus scrape health and Grafana gaps.
