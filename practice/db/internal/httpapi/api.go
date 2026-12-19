@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -154,6 +155,7 @@ func New(db *pgxpool.Pool, reg *prometheus.Registry, logger *slog.Logger) http.H
 	mux.HandleFunc("GET /api/v1/simulate/pool-exhaustion", a.simulatePoolExhaustion)
 	mux.HandleFunc("GET /api/v1/simulate/connection-leak", a.simulateConnectionLeak)
 	mux.HandleFunc("GET /api/v1/simulate/stale-connection", a.simulateStaleConnection)
+	mux.HandleFunc("GET /api/v1/simulate/connection-timeout", a.simulateConnectionTimeout)
 	mux.HandleFunc("POST /api/v1/tasks", a.createTask)
 	mux.HandleFunc("GET /api/v1/tasks", a.listTasks)
 	mux.HandleFunc("GET /api/v1/tasks/{id}", a.getTask)
@@ -709,6 +711,48 @@ func (a *API) simulateStaleConnection(w http.ResponseWriter, r *http.Request) {
 		"duration_ms", float64(duration)/float64(time.Millisecond),
 	)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+func (a *API) simulateConnectionTimeout(w http.ResponseWriter, r *http.Request) {
+	const operation = "connection_timeout_simulation"
+	const acquireTimeout = time.Second
+
+	start := time.Now()
+	acquireCtx, cancel := context.WithTimeout(r.Context(), acquireTimeout)
+	defer cancel()
+
+	conn, err := a.db.Acquire(acquireCtx)
+	if err != nil {
+		duration := time.Since(start)
+		a.dbQueryDuration.WithLabelValues(operation).Observe(duration.Seconds())
+		if errors.Is(err, context.DeadlineExceeded) {
+			a.logger.Warn("database connection acquisition timed out",
+				"operation", operation,
+				"duration_ms", float64(duration)/float64(time.Millisecond),
+				"timeout_ms", acquireTimeout.Milliseconds(),
+			)
+			writeError(w, http.StatusServiceUnavailable, "database connection acquisition timed out")
+			return
+		}
+		a.internalError(w, err)
+		return
+	}
+	defer conn.Release()
+
+	a.dbQueries.WithLabelValues(operation).Inc()
+	var result int
+	err = conn.QueryRow(r.Context(), `SELECT 1`).Scan(&result)
+	duration := time.Since(start)
+	a.dbQueryDuration.WithLabelValues(operation).Observe(duration.Seconds())
+	if err != nil {
+		a.internalError(w, err)
+		return
+	}
+
+	a.logger.Info("database connection acquired",
+		"operation", operation,
+		"duration_ms", float64(duration)/float64(time.Millisecond),
+	)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "completed"})
 }
 func (a *API) simulateIncorrectIndex(w http.ResponseWriter, r *http.Request) {
 	const tenantID = 7
