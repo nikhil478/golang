@@ -37,6 +37,8 @@ curl -i http://localhost:8080/api/v1/simulate/n-plus-one-fixed
 curl -i http://localhost:8080/api/v1/simulate/expensive-join
 curl -i http://localhost:8080/api/v1/simulate/expensive-join-fixed
 curl -i http://localhost:8080/api/v1/simulate/full-table-scan
+curl -i http://localhost:8080/api/v1/simulate/inefficient-pagination
+curl -i http://localhost:8080/api/v1/simulate/keyset-pagination
 
 curl -i -X POST http://localhost:8080/api/v1/tasks \
   -H 'Content-Type: application/json' \
@@ -55,7 +57,7 @@ curl -s http://localhost:8080/metrics
 - `http_requests_total{method,route,status}` — request counter
 - `http_request_duration_seconds{method,route}` — request latency histogram
 - `db_pool_total_connections`, `db_pool_idle_connections`, `db_pool_acquired_connections`, `db_pool_max_connections` — pgx pool state
-- `db_query_duration_seconds{operation}` — database query duration for the slow-query and index simulations
+- `db_query_duration_seconds{operation}` — database query duration for simulated database operations
 - `db_queries_total{operation}` — database query count for simulated database operations
 - PostgreSQL server metrics, including `pg_stat_statements`, from postgres_exporter
 - Go runtime and process collectors — goroutines, GC, heap, CPU and memory process metrics
@@ -95,5 +97,6 @@ This is a learning baseline, not a production deployment template. Before exposi
 7. Use the N+1 exercise to compare 51 database round trips with one join query. Follow [docs/n-plus-one.md](./docs/n-plus-one.md).
 8. Use the expensive-JOIN exercise to examine broad materialization and filter placement across joined tables. Follow [docs/expensive-joins.md](./docs/expensive-joins.md).
 9. Use the full-table-scan exercise to investigate an aggregate that legitimately reads every row, and distinguish it from a selective query missing an index. Follow [docs/full-table-scans.md](./docs/full-table-scans.md).
-10. Trigger invalid requests and compare 4xx and 5xx rates.
-11. Restart the API and inspect Prometheus scrape health and Grafana gaps.
+10. Use the pagination exercise to compare deep `OFFSET` pagination with keyset pagination. Follow [docs/inefficient-pagination.md](./docs/inefficient-pagination.md).
+11. Trigger invalid requests and compare 4xx and 5xx rates.
+12. Restart the API and inspect Prometheus scrape health and Grafana gaps.

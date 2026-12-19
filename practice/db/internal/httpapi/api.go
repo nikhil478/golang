@@ -70,6 +70,10 @@ type fullScanStatusCount struct {
 	Status  string `json:"status"`
 	Records int64  `json:"records"`
 }
+type paginationLabRecord struct {
+	ID      int64  `json:"id"`
+	Payload string `json:"payload"`
+}
 
 func New(db *pgxpool.Pool, reg *prometheus.Registry, logger *slog.Logger) http.Handler {
 	a := &API{
@@ -108,6 +112,8 @@ func New(db *pgxpool.Pool, reg *prometheus.Registry, logger *slog.Logger) http.H
 	mux.HandleFunc("GET /api/v1/simulate/expensive-join", a.simulateExpensiveJoin)
 	mux.HandleFunc("GET /api/v1/simulate/expensive-join-fixed", a.simulateExpensiveJoinFixed)
 	mux.HandleFunc("GET /api/v1/simulate/full-table-scan", a.simulateFullTableScan)
+	mux.HandleFunc("GET /api/v1/simulate/inefficient-pagination", a.simulateInefficientPagination)
+	mux.HandleFunc("GET /api/v1/simulate/keyset-pagination", a.simulateKeysetPagination)
 	mux.HandleFunc("POST /api/v1/tasks", a.createTask)
 	mux.HandleFunc("GET /api/v1/tasks", a.listTasks)
 	mux.HandleFunc("GET /api/v1/tasks/{id}", a.getTask)
@@ -246,6 +252,82 @@ func (a *API) simulateFullTableScan(w http.ResponseWriter, r *http.Request) {
 		"records_aggregated", totalRecords,
 	)
 	writeJSON(w, http.StatusOK, counts)
+}
+func (a *API) simulateInefficientPagination(w http.ResponseWriter, r *http.Request) {
+	a.simulatePagination(w, r, false)
+}
+func (a *API) simulateKeysetPagination(w http.ResponseWriter, r *http.Request) {
+	a.simulatePagination(w, r, true)
+}
+func (a *API) simulatePagination(w http.ResponseWriter, r *http.Request, useKeyset bool) {
+	const defaultPosition = 250000
+	const pageSize = 50
+
+	operation := "inefficient_pagination_simulation"
+	positionParam := "offset"
+	query := `
+		SELECT id, payload
+		FROM pagination_lab_records
+		ORDER BY id
+		LIMIT $2 OFFSET $1
+	`
+	position := int64(defaultPosition)
+	if useKeyset {
+		operation = "keyset_pagination_simulation"
+		positionParam = "after_id"
+		query = `
+			SELECT id, payload
+			FROM pagination_lab_records
+			WHERE id > $1
+			ORDER BY id
+			LIMIT $2
+		`
+	}
+	if _, provided := r.URL.Query()[positionParam]; provided {
+		value := r.URL.Query().Get(positionParam)
+		parsed, err := strconv.ParseInt(value, 10, 64)
+		if err != nil || parsed < 0 {
+			writeError(w, http.StatusBadRequest, positionParam+" must be a non-negative integer")
+			return
+		}
+		position = parsed
+	}
+
+	start := time.Now()
+	rows, err := a.db.Query(r.Context(), query, position, pageSize)
+	a.dbQueries.WithLabelValues(operation).Inc()
+	if err != nil {
+		a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+	defer rows.Close()
+
+	records := make([]paginationLabRecord, 0, pageSize)
+	for rows.Next() {
+		var record paginationLabRecord
+		if err := rows.Scan(&record.ID, &record.Payload); err != nil {
+			a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+			a.internalError(w, err)
+			return
+		}
+		records = append(records, record)
+	}
+	if err := rows.Err(); err != nil {
+		a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+
+	duration := time.Since(start)
+	a.dbQueryDuration.WithLabelValues(operation).Observe(duration.Seconds())
+	a.logger.Info("database query completed",
+		"operation", operation,
+		"duration_ms", float64(duration)/float64(time.Millisecond),
+		"rows", len(records),
+		positionParam, position,
+	)
+	writeJSON(w, http.StatusOK, records)
 }
 func (a *API) simulateIncorrectIndex(w http.ResponseWriter, r *http.Request) {
 	const tenantID = 7
