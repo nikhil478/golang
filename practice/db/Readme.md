@@ -117,12 +117,13 @@ This is a learning baseline, not a production deployment template. Before exposi
 15. Use the poor-query-plan exercise to compare a plan before and after refreshing statistics on skewed data. Follow [docs/poor-query-plans.md](./docs/poor-query-plans.md).
 16. Use the parameter-sensitive-plan exercise to compare custom and generic plans for hot and rare parameter values. Follow [docs/parameter-sensitive-plans.md](./docs/parameter-sensitive-plans.md).
 17. Use the connection-pool exercise to observe per-instance pool saturation under controlled concurrency. Follow [docs/connection-pool-exhaustion.md](./docs/connection-pool-exhaustion.md).
-18. Use the connection-leak exercise to observe connections that remain acquired after a request completes. Follow [docs/connection-leaks.md](./docs/connection-leaks.md).
-19. Use the too-many-connections exercise to compare combined API pool demand with a constrained PostgreSQL connection limit. Follow [docs/too-many-connections.md](./docs/too-many-connections.md).
-20. Use the idle-connections exercise to distinguish reusable idle pool connections from leaks and excess capacity. Follow [docs/idle-connections.md](./docs/idle-connections.md).
-21. Use the connection-storm exercise to observe connection creation during a synchronized API scale-up/restart. Follow [docs/connection-storms.md](./docs/connection-storms.md).
-22. Use the stale-connections exercise to terminate local idle API sessions and observe pool recovery on reuse. Follow [docs/stale-connections.md](./docs/stale-connections.md).
-23. Use the connection-timeout exercise to trigger a one-second pool-acquisition timeout under controlled load. Follow [docs/connection-timeouts.md](./docs/connection-timeouts.md).
-24. Use the long-running-transaction exercise to observe a held row lock, `idle in transaction`, and occupied pool connections. Follow [docs/long-running-transactions.md](./docs/long-running-transactions.md).
-25. Trigger invalid requests and compare 4xx and 5xx rates.
-26. Restart the API and inspect Prometheus scrape health and Grafana gaps.
+18. Use the incorrect-pool-sizing exercise to compare pool saturation under a small limit with configured capacity and database connection budgets under a large limit. Follow [docs/incorrect-pool-sizing.md](./docs/incorrect-pool-sizing.md).
+19. Use the connection-leak exercise to observe connections that remain acquired after a request completes. Follow [docs/connection-leaks.md](./docs/connection-leaks.md).
+20. Use the too-many-connections exercise to compare combined API pool demand with a constrained PostgreSQL connection limit. Follow [docs/too-many-connections.md](./docs/too-many-connections.md).
+21. Use the idle-connections exercise to distinguish reusable idle pool connections from leaks and excess capacity. Follow [docs/idle-connections.md](./docs/idle-connections.md).
+22. Use the connection-storm exercise to observe connection creation during a synchronized API scale-up/restart. Follow [docs/connection-storms.md](./docs/connection-storms.md).
+23. Use the stale-connections exercise to terminate local idle API sessions and observe pool recovery on reuse. Follow [docs/stale-connections.md](./docs/stale-connections.md).
+24. Use the connection-timeout exercise to trigger a one-second pool-acquisition timeout under controlled load. Follow [docs/connection-timeouts.md](./docs/connection-timeouts.md).
+25. Use the long-running-transaction exercise to observe a held row lock, `idle in transaction`, and occupied pool connections. Follow [docs/long-running-transactions.md](./docs/long-running-transactions.md).
+26. Trigger invalid requests and compare 4xx and 5xx rates.
+27. Restart the API and inspect Prometheus scrape health and Grafana gaps.

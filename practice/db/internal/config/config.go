@@ -1,15 +1,56 @@
 package config
 
-import "os"
+import (
+	"fmt"
+	"os"
+	"strconv"
+)
 
-type Config struct{ HTTPAddr, DatabaseURL string }
-
-func Load() Config {
-	return Config{HTTPAddr: env("HTTP_ADDR", ":8080"), DatabaseURL: env("DATABASE_URL", "postgres://app:appsecret@postgres:5432/tasks?sslmode=disable")}
+type Config struct {
+	HTTPAddr, DatabaseURL string
+	DBPoolMaxConns        int32
+	DBPoolMinConns        int32
 }
+
+func Load() (Config, error) {
+	maxConns, err := envInt32("DB_POOL_MAX_CONNS", 20)
+	if err != nil {
+		return Config{}, err
+	}
+	minConns, err := envInt32("DB_POOL_MIN_CONNS", 2)
+	if err != nil {
+		return Config{}, err
+	}
+	if maxConns <= 0 {
+		return Config{}, fmt.Errorf("DB_POOL_MAX_CONNS must be greater than zero")
+	}
+	if minConns < 0 || minConns > maxConns {
+		return Config{}, fmt.Errorf("DB_POOL_MIN_CONNS must be between zero and DB_POOL_MAX_CONNS")
+	}
+
+	return Config{
+		HTTPAddr:       env("HTTP_ADDR", ":8080"),
+		DatabaseURL:    env("DATABASE_URL", "postgres://app:appsecret@postgres:5432/tasks?sslmode=disable"),
+		DBPoolMaxConns: maxConns,
+		DBPoolMinConns: minConns,
+	}, nil
+}
+
 func env(key, fallback string) string {
 	if value := os.Getenv(key); value != "" {
 		return value
 	}
 	return fallback
+}
+
+func envInt32(key string, fallback int32) (int32, error) {
+	value := os.Getenv(key)
+	if value == "" {
+		return fallback, nil
+	}
+	parsed, err := strconv.ParseInt(value, 10, 32)
+	if err != nil {
+		return 0, fmt.Errorf("%s must be a 32-bit integer: %w", key, err)
+	}
+	return int32(parsed), nil
 }
