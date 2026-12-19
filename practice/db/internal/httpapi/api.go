@@ -83,6 +83,13 @@ type wildcardSearchRecord struct {
 	ID      int64  `json:"id"`
 	Message string `json:"message"`
 }
+type aggregationLabResult struct {
+	AccountID        int       `json:"account_id"`
+	ActivityDate     time.Time `json:"activity_date"`
+	CategoryID       int       `json:"category_id"`
+	EventCount       int64     `json:"event_count"`
+	TotalAmountCents int64     `json:"total_amount_cents"`
+}
 
 func New(db *pgxpool.Pool, reg *prometheus.Registry, logger *slog.Logger) http.Handler {
 	a := &API{
@@ -125,6 +132,7 @@ func New(db *pgxpool.Pool, reg *prometheus.Registry, logger *slog.Logger) http.H
 	mux.HandleFunc("GET /api/v1/simulate/keyset-pagination", a.simulateKeysetPagination)
 	mux.HandleFunc("GET /api/v1/simulate/sorting-without-index", a.simulateSortingWithoutIndex)
 	mux.HandleFunc("GET /api/v1/simulate/wildcard-search", a.simulateWildcardSearch)
+	mux.HandleFunc("GET /api/v1/simulate/excessive-aggregation", a.simulateExcessiveAggregation)
 	mux.HandleFunc("POST /api/v1/tasks", a.createTask)
 	mux.HandleFunc("GET /api/v1/tasks", a.listTasks)
 	mux.HandleFunc("GET /api/v1/tasks/{id}", a.getTask)
@@ -433,6 +441,60 @@ func (a *API) simulateWildcardSearch(w http.ResponseWriter, r *http.Request) {
 		"search_pattern", searchPattern,
 	)
 	writeJSON(w, http.StatusOK, records)
+}
+func (a *API) simulateExcessiveAggregation(w http.ResponseWriter, r *http.Request) {
+	const pageSize = 50
+	const operation = "excessive_aggregation_simulation"
+
+	start := time.Now()
+	rows, err := a.db.Query(r.Context(), `
+		SELECT account_id, activity_date, category_id,
+		       COUNT(*) AS event_count,
+		       SUM(amount_cents) AS total_amount_cents
+		FROM aggregation_lab_events
+		GROUP BY account_id, activity_date, category_id
+		ORDER BY total_amount_cents DESC, account_id, activity_date, category_id
+		LIMIT $1
+	`, pageSize)
+	a.dbQueries.WithLabelValues(operation).Inc()
+	if err != nil {
+		a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+	defer rows.Close()
+
+	results := make([]aggregationLabResult, 0, pageSize)
+	for rows.Next() {
+		var result aggregationLabResult
+		if err := rows.Scan(
+			&result.AccountID,
+			&result.ActivityDate,
+			&result.CategoryID,
+			&result.EventCount,
+			&result.TotalAmountCents,
+		); err != nil {
+			a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+			a.internalError(w, err)
+			return
+		}
+		results = append(results, result)
+	}
+	if err := rows.Err(); err != nil {
+		a.dbQueryDuration.WithLabelValues(operation).Observe(time.Since(start).Seconds())
+		a.internalError(w, err)
+		return
+	}
+
+	duration := time.Since(start)
+	a.dbQueryDuration.WithLabelValues(operation).Observe(duration.Seconds())
+	a.logger.Info("database query completed",
+		"operation", operation,
+		"duration_ms", float64(duration)/float64(time.Millisecond),
+		"rows", len(results),
+		"page_size", pageSize,
+	)
+	writeJSON(w, http.StatusOK, results)
 }
 func (a *API) simulateIncorrectIndex(w http.ResponseWriter, r *http.Request) {
 	const tenantID = 7

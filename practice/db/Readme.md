@@ -41,6 +41,7 @@ curl -i http://localhost:8080/api/v1/simulate/inefficient-pagination
 curl -i http://localhost:8080/api/v1/simulate/keyset-pagination
 curl -i http://localhost:8080/api/v1/simulate/sorting-without-index
 curl -i http://localhost:8080/api/v1/simulate/wildcard-search
+curl -i http://localhost:8080/api/v1/simulate/excessive-aggregation
 
 curl -i -X POST http://localhost:8080/api/v1/tasks \
   -H 'Content-Type: application/json' \
@@ -102,5 +103,6 @@ This is a learning baseline, not a production deployment template. Before exposi
 10. Use the pagination exercise to compare deep `OFFSET` pagination with keyset pagination. Follow [docs/inefficient-pagination.md](./docs/inefficient-pagination.md).
 11. Use the sorting exercise to compare a sort without a supporting index against an indexed plan. Follow [docs/sorting-without-index.md](./docs/sorting-without-index.md).
 12. Use the wildcard-search exercise to compare an unindexed substring search with a trigram index. Follow [docs/wildcard-searches.md](./docs/wildcard-searches.md).
-13. Trigger invalid requests and compare 4xx and 5xx rates.
-14. Restart the API and inspect Prometheus scrape health and Grafana gaps.
+13. Use the excessive-aggregation exercise to inspect high-cardinality grouping, memory use, and temporary I/O. Follow [docs/excessive-aggregation.md](./docs/excessive-aggregation.md).
+14. Trigger invalid requests and compare 4xx and 5xx rates.
+15. Restart the API and inspect Prometheus scrape health and Grafana gaps.
